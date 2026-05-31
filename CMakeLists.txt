@@ -2,7 +2,7 @@
 cmake_minimum_required(VERSION 3.21)
 
 project(xgecu-gui
-    VERSION 0.3.0
+    VERSION 0.4.0
     DESCRIPTION "Debian GUI for XGecu T48/T56/TL866II+ universal programmers"
     LANGUAGES C CXX)
 

@@ -24,6 +24,34 @@ QString modelName(int version)
     default:             return QString("unknown(%1)").arg(version);
     }
 }
+// Decode an encoded voltage byte to its volt string via a parameters_t table
+// (value-matched, exactly as minipro's get_parameter does). "-" if not found.
+QString voltName(const parameters_t *table, uint8_t value)
+{
+    for (; table && table->name; ++table)
+        if (table->value == value)
+            return QString::fromUtf8(table->name);
+    return QStringLiteral("-");
+}
+
+// The VPP/VDD/VCC/pulse minipro auto-applies for this chip. Uses the bit-bang
+// voltage tables when flags.custom_protocol is set (matching the CLI).
+ChipVoltages chipVoltagesFor(const device_t *dev)
+{
+    ChipVoltages v;
+    if (!dev)
+        return v;
+    const bool bb = dev->flags.custom_protocol;
+    const parameters_t *vppT = bb ? dev->bb_vpp_table : dev->vpp_table;
+    const parameters_t *vccT = bb ? dev->bb_vcc_table : dev->vcc_table;
+    v.vpp = voltName(vppT, dev->voltages.vpp);
+    v.vddWrite = voltName(vccT, dev->voltages.vdd);
+    v.vccVerify = voltName(vccT, dev->voltages.vcc);
+    v.pulseDelayUs = dev->pulse_delay;
+    v.valid = (vppT != nullptr || vccT != nullptr);
+    return v;
+}
+
 // minipro masks unused bits high (value |= ~mask) for fuses AND locks alike.
 // We keep the significant value for display: a byte-wide fuse (mask <= 0xFF)
 // is presented as 8 bits (e.g. lfuse 0x62), wider fuses as their full word.
@@ -161,6 +189,7 @@ void ProgrammerWorker::openChip(const QString &miniproName)
     emit chipOpened(miniproName, dev->code_memory_size, dev->data_memory_size,
                     static_cast<bool>(dev->flags.can_erase));
     emit fusesAvailable(fuseLayout(dev));
+    emit chipVoltages(chipVoltagesFor(dev));
 }
 
 namespace {

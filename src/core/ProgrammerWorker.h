@@ -49,6 +49,7 @@ signals:
     void fusesAvailable(const FuseSet &fuses);
     void fusesRead(const FuseSet &fuses);
     void fuseWriteFinished(bool ok, bool verified, const QString &message);
+    void chipVoltages(const ChipVoltages &v);
     void error(const QString &message);
 
 private:

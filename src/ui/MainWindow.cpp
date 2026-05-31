@@ -114,6 +114,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
     connect(m_programmer, &Programmer::fusesAvailable, this, &MainWindow::onFusesAvailable);
     connect(m_programmer, &Programmer::fusesRead, this, &MainWindow::onFusesRead);
     connect(m_programmer, &Programmer::fuseWriteFinished, this, &MainWindow::onFuseWriteFinished);
+    connect(m_programmer, &Programmer::chipVoltages, this, &MainWindow::onChipVoltages);
     connect(m_programmer, &Programmer::error, this, &MainWindow::onProgrammerError);
     for (MemArea a : { MemArea::Code, MemArea::Data }) {
         connect(m_panes[a].buffer, &BufferModel::reset,
@@ -800,6 +801,8 @@ void MainWindow::onDetected(const DeviceInfo &info)
     m_deviceConnected = true;
     m_deviceLabel->setText(QString("Programmer: %1  (fw %2)")
                                .arg(info.model, info.firmwareStr));
+    // Socket size + chip-insertion orientation differ per programmer.
+    m_zif->setProgrammerModel(info.model);
     statusBar()->showMessage(
         QString("Connected: %1 / firmware %2 / code %3")
             .arg(info.model, info.firmwareStr, info.deviceCode),
@@ -845,8 +848,14 @@ void MainWindow::onChipOpened(const QString &name, quint32 codeSize,
 void MainWindow::onChipOpenFailed(const QString &message)
 {
     m_chipOpened = false;
+    m_chipVoltages = ChipVoltages{};
     QMessageBox::warning(this, "Open chip failed", message);
     updateActions();
+}
+
+void MainWindow::onChipVoltages(const ChipVoltages &v)
+{
+    m_chipVoltages = v;  // surfaced in the Write confirmation dialog
 }
 
 void MainWindow::onFusesAvailable(const FuseSet &fuses)
@@ -1084,16 +1093,27 @@ void MainWindow::onWriteClicked()
     box.setWindowTitle("Write chip?");
     box.setText(QString("<b>Write %1 buffer to chip?</b>")
                     .arg(area == MemArea::Data ? "data" : "code"));
+    QString voltLine;
+    if (m_chipVoltages.valid) {
+        // minipro sets these automatically from the chip's metadata; shown for
+        // confidence, not adjustable here.
+        voltLine = QString("<br><br>Programming voltages (auto-set for this chip): "
+                           "VPP&nbsp;<b>%1&nbsp;V</b>, VDD&nbsp;write&nbsp;<b>%2&nbsp;V</b>, "
+                           "VCC&nbsp;verify&nbsp;<b>%3&nbsp;V</b>, pulse&nbsp;<b>%4&nbsp;µs</b>.")
+                       .arg(m_chipVoltages.vpp, m_chipVoltages.vddWrite,
+                            m_chipVoltages.vccVerify)
+                       .arg(m_chipVoltages.pulseDelayUs);
+    }
     box.setInformativeText(
         QString("This will program the %1 memory of <b>%2</b> with the "
                 "current %3-byte buffer. "
                 "Most EEPROM/flash chips also need to be erased first — use "
-                "Erase before Write if you're not overwriting a blank chip."
+                "Erase before Write if you're not overwriting a blank chip.%4"
                 "<br><br><i>The pre-write safety check refuses if the chip's "
                 "first block reads as all 0xFF unless the buffer itself is "
                 "all 0xFF. Use Force to override.</i>")
             .arg(area == MemArea::Data ? "data" : "code")
-            .arg(chipDesc).arg(sz));
+            .arg(chipDesc).arg(sz).arg(voltLine));
     auto *force = new QCheckBox("Force — skip the pre-write blank check", &box);
     auto *verify = new QCheckBox("Auto-verify after write (recommended)", &box);
     verify->setChecked(true);

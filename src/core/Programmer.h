@@ -61,6 +61,17 @@ struct VerifyResult {
     QString errorMessage;       // non-empty only on I/O error / cancel
 };
 
+// Programming voltages + timing minipro applies for the open chip, decoded to
+// human-readable volts from the device's voltage tables. Purely informational —
+// minipro sets these automatically from the chip's metadata; we don't adjust.
+struct ChipVoltages {
+    bool valid = false;
+    QString vpp;        // VPP programming voltage (V), e.g. "12.5"
+    QString vddWrite;   // VDD write voltage (V)
+    QString vccVerify;  // VCC verify voltage (V)
+    quint32 pulseDelayUs = 0;
+};
+
 // One config-fuse or lock item, as declared by minipro's fuse_decl_t.
 // minipro carries only {name, mask, default} per item — no per-bit names.
 struct FuseItem {
@@ -87,6 +98,7 @@ Q_DECLARE_METATYPE(ChipIdResult)
 Q_DECLARE_METATYPE(WriteResult)
 Q_DECLARE_METATYPE(FuseItem)
 Q_DECLARE_METATYPE(FuseSet)
+Q_DECLARE_METATYPE(ChipVoltages)
 
 class Programmer : public QObject {
     Q_OBJECT
@@ -125,6 +137,7 @@ signals:
     void fusesAvailable(const FuseSet &fuses);
     void fusesRead(const FuseSet &fuses);
     void fuseWriteFinished(bool ok, bool verified, const QString &message);
+    void chipVoltages(const ChipVoltages &v);
     void error(const QString &message);
 
 private:

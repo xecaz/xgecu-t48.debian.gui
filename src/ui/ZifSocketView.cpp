@@ -23,6 +23,25 @@ void ZifSocketView::setChip(const ChipEntry *chip)
     update();
 }
 
+void ZifSocketView::setProgrammerModel(const QString &model)
+{
+    if (m_model == model)
+        return;
+    m_model = model;
+    update();
+}
+
+ZifSocketView::SocketLayout ZifSocketView::socketLayout() const
+{
+    // T48 (verified by photo): 48-pin, chip top, notch up, pin 1 top-left.
+    // T56: 56-pin, chip top (far from lever) but pin 1 faces the lever → 180°.
+    // TL866-family: 40-pin, chip bottom (near lever), 180° → notch down.
+    // T76 and unknown fall back to the T48 layout.
+    if (m_model.startsWith("TL866")) return {40, /*chipAtTop=*/false, /*notchUp=*/false};
+    if (m_model == "T56")            return {56, /*chipAtTop=*/true,  /*notchUp=*/false};
+    return {48, /*chipAtTop=*/true, /*notchUp=*/true};
+}
+
 QSize ZifSocketView::sizeHint() const { return {320, 780}; }
 QSize ZifSocketView::minimumSizeHint() const { return {260, 660}; }
 
@@ -32,6 +51,9 @@ void ZifSocketView::paintEvent(QPaintEvent *)
     p.setRenderHint(QPainter::Antialiasing);
 
     const Theme &t = ThemeManager::instance().theme();
+    const SocketLayout sl = socketLayout();
+    const int socketPins = sl.pins;
+    const int perSide = socketPins / 2;
     const QRect r = rect().adjusted(8, 8, -8, -8);
 
     // Header line.
@@ -53,8 +75,8 @@ void ZifSocketView::paintEvent(QPaintEvent *)
     const QRect socketArea = r.adjusted(0, headerH + 4, 0, -120);
     const int gap = std::max(8, socketArea.width() / 8);
     const int pinW = std::max(18, (socketArea.width() - gap) / 8);
-    const int pinH = std::max(10, socketArea.height() / (kPerSide + 2));
-    const int totalH = pinH * kPerSide;
+    const int pinH = std::max(10, socketArea.height() / (perSide + 2));
+    const int totalH = pinH * perSide;
     const int yStart = socketArea.top() + (socketArea.height() - totalH) / 2;
 
     const int leftColX = socketArea.left() + socketArea.width() / 2 - gap / 2 - pinW;
@@ -75,8 +97,9 @@ void ZifSocketView::paintEvent(QPaintEvent *)
     p.drawRoundedRect(socketBody, 8, 8);
 
     // "IC↑" indicator on the LEFT side, near the TOP — matches the silkscreen
-    // arrow on the physical T48 socket.
-    {
+    // arrow on the physical T48 socket. Only drawn for the T48-style top/notch-up
+    // layout; the pin-1 dot + notch convey orientation on the other models.
+    if (sl.notchUp) {
         const int ax = socketBody.left() - 18;
         const int ay = socketBody.top() + 8;
         QFont af = p.font();
@@ -126,32 +149,28 @@ void ZifSocketView::paintEvent(QPaintEvent *)
 
         p.setPen(palette().placeholderText().color());
         p.drawText(QPoint(socketBody.left(), ballC.y() + ballR + 14),
-                   "(ZIF lever — opposite end from pin 1)");
+                   "(ZIF lever)");
     }
 
-    // Compute placement: TL866/T48 convention is TOP-justified — chip pin 1
-    // aligns with ZIF pin 1 (top-left, next to the IC↑ arrow on the case).
-    // For an N-pin DIP, chip occupies ZIF positions
-    //   left  column: 1 .. N/2
-    //   right column: (kZif - N/2 + 1) .. kZif  (top half of right column)
+    // Placement: the chip occupies `chipSide` rows of each column, justified to
+    // the top (away from lever) or bottom (near lever) per the programmer. Rows
+    // are 0-indexed from the top of the socket; ZIF pin 1 is always top-left.
     int chipPins = m_chip ? m_chip->pinCount : 0;
-    if (chipPins < 4 || chipPins > kZifPins || chipPins % 2 != 0)
+    if (chipPins < 4 || chipPins > socketPins || chipPins % 2 != 0)
         chipPins = 0;
 
     const int chipSide = chipPins / 2;
-    const int firstUsedLeft = chipPins ? 1 : 0;
-    const int lastUsedLeft = chipPins ? chipSide : 0;
-    const int firstUsedRight = chipPins ? (kZifPins - chipSide + 1) : 0;
+    const int usedStart = chipPins ? (sl.chipAtTop ? 0 : perSide - chipSide) : -1;
+    const int usedEnd = chipPins ? (sl.chipAtTop ? chipSide - 1 : perSide - 1) : -2;
 
-    // Pin numbering helper. Right column is numbered bottom-to-top on the
-    // ZIF (pin 25 at the bottom, pin 48 at the top), so we draw them so the
-    // higher pin numbers appear higher up.
-    auto zifLeftRect = [&](int idx /*1..24*/) {
+    // Pin rects by 0-indexed row from the top. The right column is numbered
+    // bottom-to-top (pin perSide+1 at the bottom, pin socketPins at the top).
+    auto zifLeftRect = [&](int idx /*1..perSide*/) {
         return QRect(leftColX, yStart + (idx - 1) * pinH, pinW, pinH - 2);
     };
-    auto zifRightRect = [&](int idx /*25..48*/) {
-        const int row = (kZifPins - idx + 1);  // 48->1, 25->24
-        return QRect(rightColX, yStart + (row - 1) * pinH, pinW, pinH - 2);
+    auto zifRightRect = [&](int idx /*perSide+1..socketPins*/) {
+        const int row0 = socketPins - idx;  // socketPins->0 (top), perSide+1->perSide-1
+        return QRect(rightColX, yStart + row0 * pinH, pinW, pinH - 2);
     };
 
     p.setFont(pf);
@@ -159,17 +178,19 @@ void ZifSocketView::paintEvent(QPaintEvent *)
     QColor pinIdle = t.pinIdle;
     QColor pinActive = t.pinActive;
 
-    for (int i = 1; i <= kPerSide; ++i) {
+    for (int i = 1; i <= perSide; ++i) {
         const QRect L = zifLeftRect(i);
-        const bool activeL = chipPins && i >= firstUsedLeft && i <= lastUsedLeft;
+        const int row0 = i - 1;
+        const bool activeL = chipPins && row0 >= usedStart && row0 <= usedEnd;
         p.setBrush(activeL ? pinActive : pinIdle);
         p.setPen(t.pinText);
         p.drawRect(L);
         p.drawText(L, Qt::AlignCenter, QString::number(i));
     }
-    for (int i = kPerSide + 1; i <= kZifPins; ++i) {
+    for (int i = perSide + 1; i <= socketPins; ++i) {
         const QRect R = zifRightRect(i);
-        const bool activeR = chipPins && i >= firstUsedRight && i <= kZifPins;
+        const int row0 = socketPins - i;
+        const bool activeR = chipPins && row0 >= usedStart && row0 <= usedEnd;
         p.setBrush(activeR ? pinActive : pinIdle);
         p.setPen(t.pinText);
         p.drawRect(R);
@@ -178,8 +199,8 @@ void ZifSocketView::paintEvent(QPaintEvent *)
 
     // Chip body overlay.
     if (chipPins) {
-        const int chipTop = yStart + (firstUsedLeft - 1) * pinH - 2;
-        const int chipBot = yStart + lastUsedLeft * pinH;
+        const int chipTop = yStart + usedStart * pinH - 2;
+        const int chipBot = yStart + (usedEnd + 1) * pinH;
         QRect chipBody(leftColX + pinW + 2,
                        chipTop,
                        rightColX - (leftColX + pinW) - 4,
@@ -189,34 +210,36 @@ void ZifSocketView::paintEvent(QPaintEvent *)
         p.setPen(QPen(body.lighter(180), 1.0));
         p.drawRoundedRect(chipBody, 4, 4);
 
-        // TL866/T48 convention: notch faces AWAY from the lever (up here),
-        // pin 1 sits at the TOP-LEFT of the chip body next to the notch.
+        // Orientation marker. notchUp → notch on the top edge, pin 1 top-left;
+        // notchDown (180°) → notch on the bottom edge, pin 1 bottom-right.
         const int dotR = std::max(3, pinH / 4);
-        QPoint pin1Center(chipBody.left() + dotR + 4,
-                          chipBody.top() + dotR + 4);
+        const QPoint pin1Center = sl.notchUp
+            ? QPoint(chipBody.left() + dotR + 4, chipBody.top() + dotR + 4)
+            : QPoint(chipBody.right() - dotR - 4, chipBody.bottom() - dotR - 4);
         p.setBrush(t.pin1Marker);
         p.setPen(Qt::NoPen);
         p.drawEllipse(pin1Center, dotR, dotR);
 
-        // Notch at the TOP of the chip (orientation marker).
-        QPainterPath notch;
+        // Notch: a window-coloured semicircle cut into the top or bottom edge.
         const int notchW = std::max(10, chipBody.width() / 6);
         const int notchH = std::max(4, dotR);
-        notch.moveTo(chipBody.center().x() - notchW / 2.0, chipBody.top());
-        notch.arcTo(QRectF(chipBody.center().x() - notchW / 2.0,
-                           chipBody.top() - notchH,
-                           notchW, notchH * 2.0),
-                    180, 180);
+        const int notchY = sl.notchUp ? chipBody.top() : chipBody.bottom();
+        const QRectF notchRect(chipBody.center().x() - notchW / 2.0,
+                               notchY - notchH, notchW, notchH * 2.0);
         p.setBrush(palette().window());
         p.setPen(Qt::NoPen);
-        p.drawPath(notch);
+        // Lower semicircle (bulges down) for a top notch; upper for a bottom one.
+        p.drawChord(notchRect, sl.notchUp ? 180 * 16 : 0, 180 * 16);
 
-        // Caption: "1" next to dot.
+        // Caption: "1" beside the dot, kept inside the body.
         p.setPen(t.pin1Marker);
         QFont cf = p.font();
         cf.setBold(true);
         p.setFont(cf);
-        p.drawText(QPoint(pin1Center.x() + dotR + 4, pin1Center.y() + 4), "1");
+        const QPoint capPos = sl.notchUp
+            ? QPoint(pin1Center.x() + dotR + 4, pin1Center.y() + 4)
+            : QPoint(pin1Center.x() - dotR - 12, pin1Center.y() + 4);
+        p.drawText(capPos, "1");
         p.setFont(pf);
     }
 

@@ -128,6 +128,28 @@ private slots:
         QCOMPARE(locks, 1);
     }
 
+    // Tier 1 — opening a chip reports the programming voltages minipro will
+    // auto-apply, decoded to volts. No silicon access (metadata only).
+    void chipVoltagesForAtmega328p()
+    {
+        Programmer prog;
+        prog.setInfoicPath(m_infoic);
+        prog.setLogicicPath(m_logicic);
+        if (!detectConnected(prog)) QSKIP("no programmer connected");
+
+        QSignalSpy spy(&prog, &Programmer::chipVoltages);
+        prog.openChip("ATMEGA328P@DIP28");
+        QVERIFY(spy.wait(3000));
+        QCOMPARE(spy.count(), 1);
+        const auto v = spy.takeFirst().at(0).value<ChipVoltages>();
+        qInfo("VPP=%s V  VDD(write)=%s V  VCC(verify)=%s V  pulse=%u us",
+              qPrintable(v.vpp), qPrintable(v.vddWrite), qPrintable(v.vccVerify),
+              v.pulseDelayUs);
+        QVERIFY(v.valid);
+        // At least one rail must decode to a real value (not "-").
+        QVERIFY(v.vpp != "-" || v.vddWrite != "-" || v.vccVerify != "-");
+    }
+
     // Tier 2 — actually read the fuse bytes off the chip. Read-only on
     // silicon, so safe to run whenever a '328P is in the socket.
     void readFusesFromAtmega328p()

@@ -1,3 +1,18 @@
+xgecu-gui (0.4.0-1) unstable; urgency=medium
+
+  * ZIF socket preview is now programmer-aware: socket size and chip-insertion
+    orientation follow the detected model — T48 (48-pin, top, notch up),
+    T56 (56-pin, top, notch down), TL866II+/A/CS (40-pin, bottom, notch down).
+    Pin-1 dot and notch flip accordingly. (T48 verified on hardware; T56/TL866
+    from documented conventions.)
+  * Show the programming voltages in the Write confirmation dialog — VPP,
+    VDD write, VCC verify and pulse delay, decoded from the chip's metadata
+    exactly as minipro applies them. Informational; minipro sets them.
+  * Document chip-category coverage (ROM/FLASH, MCU, PLD, SRAM, Logic vs.
+    upstream-blocked NAND/eMMC/VGA) in CLAUDE.md.
+
+ -- Xecaz <xecaz@xecaz.com>  Sun, 31 May 2026 12:00:00 +0200
+
 xgecu-gui (0.3.0-1) unstable; urgency=medium
 
   * Add File → Preferences… dialog: pick a theme (Light / Dark / Hacker /

@@ -52,6 +52,7 @@ private slots:
     void onFusesRead(const FuseSet &fuses);
     void onFuseWriteFinished(bool ok, bool verified, const QString &message);
     void onFuseWriteRequested(const FuseSet &subset, bool locks);
+    void onChipVoltages(const ChipVoltages &v);
 
 private:
     void buildUi();
@@ -107,4 +108,5 @@ private:
     const ChipEntry *m_currentChip = nullptr;
     bool m_deviceConnected = false;
     bool m_chipOpened = false;
+    ChipVoltages m_chipVoltages;  // shown in the Write confirmation dialog
 };

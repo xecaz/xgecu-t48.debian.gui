@@ -53,7 +53,7 @@ USB access on Debian 13: user must be in `plugdev` AND the minipro udev rules mu
 The worker API is **`MemArea`-parametric** (Code/Data):
 
 - Slots: `setInfoicPath`, `setLogicicPath`, `detect`, `openChip`, `readMemory(area)`, `verifyMemory(area, expected)`, `writeMemory(area, data, force, autoVerify)`, `eraseChip(force)`, `detectChipId`, `readFuses`, `writeFuses(FuseSet)`.
-- Signals: `detected(DeviceInfo)`, `chipOpened(name, codeSize, dataSize, canErase)`, `progress(done, total)`, `readFinished(ReadResult{area, data})`, `verifyFinished(VerifyResult{area, …})`, `writeFinished(WriteResult{area, …})`, `chipIdFinished`, `eraseFinished`, `fusesAvailable(FuseSet)`, `fusesRead(FuseSet)`, `fuseWriteFinished(ok, verified, msg)`, `error`.
+- Signals: `detected(DeviceInfo)`, `chipOpened(name, codeSize, dataSize, canErase)`, `progress(done, total)`, `readFinished(ReadResult{area, data})`, `verifyFinished(VerifyResult{area, …})`, `writeFinished(WriteResult{area, …})`, `chipIdFinished`, `eraseFinished`, `fusesAvailable(FuseSet)`, `fusesRead(FuseSet)`, `fuseWriteFinished(ok, verified, msg)`, `chipVoltages(ChipVoltages)`, `error`.
 
 `MemArea::Code` maps to `MP_CODE`, `MemArea::Data` maps to `MP_DATA`. The word-organised address shift (`flags.data_org == MP_ORG_WORDS`) **only applies to code memory** — `verifyMemory` and `writeMemory` deliberately gate it on `area == MemArea::Code`.
 
@@ -77,6 +77,25 @@ Each supported entry carries the minipro fields needed for runtime + ZIF renderi
 - bits 8–15 (`ICSP_MASK 0x0000ff00`): ICSP flags.
 - bits 24–29 (`PIN_COUNT_MASK 0x3f000000`): pin count (or PLCC adapter sentinel `0x38`/`0x3D`/`0x3E`/`0x3F` → 20/44/28/32 pins).
 
+## Chip category coverage
+
+minipro tags each chip with a numeric `chip_type` (the `type=` attribute in `infoic.xml`). Our pipeline already carries it **end-to-end** — `merge_chip_lists.py` emits `"type"`, and `ChipDatabase` loads it into `ChipEntry.type` (`src/core/ChipDatabase.h`) — so grouping/filtering by category in the UI is purely a `ChipSelectDialog` change (no re-merge needed). Mapping to the Windows Xgpro selector categories:
+
+| Xgpro category | `type` | minipro can do | wired in our GUI |
+|---|---|---|---|
+| ROM / FLASH / NVRAM | 1 | read / write / verify / erase | ✅ full |
+| MCU / MPU | 2 | the above **+ fuses** | ✅ full (fuse editor) |
+| PLD / GAL / CPLD | 3 | JEDEC read/write/erase (`minipro_read/write_jedec_row`) | ⚠️ **erase only** — no JEDEC fuse-map UI |
+| SRAM | 4 | RAM test (`minipro_test_ram_generic`) | ❌ not wired |
+| Logic (7400-series) | 5 | vector test (`minipro_logic_ic_test`, from `logicic.xml`) | ❌ not wired |
+| NAND | 6 | **nothing** — blocked | ❌ |
+| eMMC / eMCP | 7 | **nothing** — blocked | ❌ |
+| VGA / HDMI (EDID) | 8 | **nothing** — blocked | ❌ |
+
+**Known limitations:**
+- **NAND / eMMC / VGA are a minipro limitation, not just missing UI.** minipro has no protocol code for them and rejects them outright (`main.c` ≈ line 3353, "This chip is not supported yet."). Supporting them would require **upstreaming to minipro**, not GUI work. The T48/T56 hardware *can* do them under Xgpro on Windows.
+- **Over-promise to fix:** because those parts exist in `infoic.xml`, the merge currently flags all ~7,300 of them `supported: true`, so they appear selectable and would only error at read/write time. Candidate fix: treat `type ∈ {6,7,8}` as Windows-only (grayed) in the merge or in `ChipDatabase` load. Deliberately left as-is for now.
+
 ## Code / Data tabs
 
 Central widget is a `QTabWidget` with one `BufferModel` + `HexView` per `MemArea`. The Data tab is **hidden until** `openChip` reports `data_memory_size > 0`. Tab labels gain a leading `● ` when their buffer has unsaved edits (`BufferModel::dirtyChanged`).
@@ -87,7 +106,16 @@ Result handlers dispatch by `result.area`, not by the tab that's visible — so 
 
 ## ZIF socket preview (`ZifSocketView`)
 
-Custom `QWidget` that paints a 48-pin ZIF socket and overlays the selected chip outline. The TL866-family convention for DIP packages (confirmed by photo on the user's T48): chip is **TOP-justified** in the socket, notch facing **UP** (away from the lever). Pin 1 of the chip aligns with ZIF pin 1 at the top-left, next to the silkscreened `IC↑` arrow on the case. For an N-pin DIP, the chip body occupies left-column ZIF pins `1..N/2` and right-column pins `(48-N/2+1)..48` (the top portion of the right column). A yellow dot marks chip pin 1 at the top-left of the chip body.
+Custom `QWidget` that paints the ZIF socket and overlays the selected chip outline. **The socket size and chip-insertion orientation are programmer-specific** — `MainWindow::onDetected` pushes the detected model name to `ZifSocketView::setProgrammerModel`, and `socketLayout()` maps it to `{pins, chipAtTop, notchUp}`:
+
+| Model | Socket pins | Chip seats | Notch | Pin 1 |
+|---|---|---|---|---|
+| **T48** (verified by photo) | 48 | top (far from lever) | up | top-left, by the `IC↑` arrow |
+| **T56** | 56 | top (far from lever) | down | bottom-right |
+| **TL866II+/A/CS** | 40 | bottom (near lever) | down | bottom-right |
+| T76 / unknown | 48 | — | — | falls back to the T48 layout |
+
+A real DIP only inserts two ways (0°/180°), so `notchUp` alone fixes the pin-1 corner: up → top-left, down → bottom-right. Placement is computed by 0-indexed row from the socket top (`usedStart`/`usedEnd`), justified top or bottom; the chip body, pin-1 dot (`pin1Marker`), and the semicircular notch (a `drawChord` in the window colour) all follow the orientation. The `IC↑` arrow is drawn only for the notch-up (T48) layout. **Only the T48 path is hardware-verified; T56/TL866 come from the user's description of those sockets** — correct them in `socketLayout()` if a real unit disagrees.
 
 Lever: a thick (8 px) vertical metal stem exits just outside the right pin column, runs straight down, terminates in a round ball with a subtle radial gradient. No knob, no pill shape — that's not what the real lever looks like.
 
@@ -125,6 +153,10 @@ The whole path is exercised read-only against live silicon by `readFusesFromAtme
 `ThemeManager` is a Meyers singleton (`ThemeManager::instance()`). `loadFromSettings()` is called in `main.cpp` **before** `MainWindow` is constructed so the first paint is already themed (no flash). `apply()` forces **`QApplication::setStyle("Fusion")`** — native styles ignore large parts of a custom `QPalette`, Fusion honors every role — then sets the palette + UI font. Setters persist their key and `emit changed()`.
 
 The `Theme` struct (`Theme.h`) holds the `QPalette` **plus accent colors** for the custom painters, because those widgets don't get their colors from the palette. Every value that used to be a hardcoded literal is now a `Theme` field: HexView dirty-byte red; all of ZifSocketView (socket body, IC↑ text, lever stem + ball gradient/outline, idle/active pins, pin text, chip body, pin-1 marker); ChipSelectDialog's Windows-only row color. Custom widgets read `ThemeManager::instance().theme().<field>` in `paintEvent` and repaint on the `changed()` signal (HexView also rebuilds its monospace font from `hexFontSize()`). Standard widgets repaint automatically from the app-palette change. To add/retune a theme, edit the one table in `ThemeManager::makeTheme()` — keep `pinActive` vs `pinIdle` and `pin1Marker` legible per theme (Hacker/Amber use lime / pale-amber pin-1 dots so they don't blend into the active-pin color).
+
+## Programming voltages
+
+**minipro sets VPP / VDD-write / VCC-verify / pulse-delay automatically from each chip's `infoic.xml` metadata** (loaded into `device_t.voltages` + `pulse_delay`, applied in `begin_transaction`). We do **not** adjust them, and the merge doesn't capture them. For confidence, `openChip` emits `chipVoltages(ChipVoltages)`: the worker decodes the encoded bytes to volts with `voltName()` — a value-match against `device->vpp_table`/`vcc_table` (or the `bb_*` tables when `flags.custom_protocol` is set), mirroring minipro's own `get_parameter`. MainWindow shows the four values in the **Write confirmation dialog**. Per-chip voltage *override* (`minipro_set_voltages`, gated on `flags.can_adjust_*`) remains a niche TODO.
 
 ## Safety / "live" testing
 
@@ -172,5 +204,8 @@ Verified on real silicon: the live fuse **write** round-trip (`fuseWriteRoundTri
 ## Niche / on-demand (skip until needed)
 
 - ICSP toggle + per-chip voltage / SPI-clock adjustment.
-- Logic IC test (7400-series gate testing).
-- JEDEC PLD support (GAL/PAL programming).
+- Logic IC test (7400-series gate testing) — minipro-capable (`minipro_logic_ic_test`), just unwired.
+- JEDEC PLD/GAL programming — **erase is wired**; the JEDEC fuse-map read/write (`minipro_read/write_jedec_row`) is not.
+- SRAM test — minipro-capable (`minipro_test_ram_generic`), unwired.
+- Category filter / grouping in `ChipSelectDialog` (by `ChipEntry.type`, like Xgpro's category buttons). Data is already present end-to-end; pure UI work. See `## Chip category coverage`.
+- Mark NAND/eMMC/VGA (`type ∈ {6,7,8}`) as Windows-only so the catalog stops over-promising — see the limitations note under `## Chip category coverage`. (NAND/eMMC/VGA *programming* itself is blocked upstream in minipro.)

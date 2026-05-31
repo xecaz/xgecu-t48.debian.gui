@@ -13,6 +13,7 @@ Programmer::Programmer(QObject *parent)
     qRegisterMetaType<ChipIdResult>("ChipIdResult");
     qRegisterMetaType<WriteResult>("WriteResult");
     qRegisterMetaType<FuseSet>("FuseSet");
+    qRegisterMetaType<ChipVoltages>("ChipVoltages");
     m_worker->moveToThread(&m_thread);
     connect(&m_thread, &QThread::finished, m_worker, &QObject::deleteLater);
 
@@ -29,6 +30,7 @@ Programmer::Programmer(QObject *parent)
     connect(m_worker, &ProgrammerWorker::fusesAvailable, this, &Programmer::fusesAvailable);
     connect(m_worker, &ProgrammerWorker::fusesRead, this, &Programmer::fusesRead);
     connect(m_worker, &ProgrammerWorker::fuseWriteFinished, this, &Programmer::fuseWriteFinished);
+    connect(m_worker, &ProgrammerWorker::chipVoltages, this, &Programmer::chipVoltages);
     connect(m_worker, &ProgrammerWorker::error, this, &Programmer::error);
 
     m_thread.start();
