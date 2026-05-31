@@ -9,7 +9,7 @@ int main(int argc, char *argv[])
     QApplication app(argc, argv);
     QApplication::setApplicationName("xgecu-gui");
     QApplication::setOrganizationName("xgecu-gui");
-    QApplication::setApplicationVersion("0.5.0");
+    QApplication::setApplicationVersion("0.5.1");
 
     // Style/palette/fonts before any widget exists, so the first paint is
     // already themed (no flash of the OS default).

@@ -19,6 +19,7 @@
 #include <QHBoxLayout>
 #include <QInputDialog>
 #include <QLabel>
+#include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QMimeData>
@@ -153,8 +154,10 @@ void MainWindow::buildUi()
 {
     auto *fileMenu = menuBar()->addMenu("&File");
     auto *openAct = fileMenu->addAction("&Open buffer…");
-    auto *saveAct = fileMenu->addAction("&Save buffer…");
+    openAct->setShortcut(QKeySequence::Open);
     fileMenu->addAction("Open at &offset…", this, &MainWindow::onOpenAtOffset);
+    auto *saveAct = fileMenu->addAction("&Save buffer…");
+    saveAct->setShortcut(QKeySequence::Save);
     fileMenu->addSeparator();
     fileMenu->addAction("&Preferences…", QKeySequence(QKeySequence::Preferences),
                         this, &MainWindow::onPreferences);
@@ -168,8 +171,9 @@ void MainWindow::buildUi()
     m_redoAct = editMenu->addAction("&Redo", QKeySequence::Redo,
                                     this, [this] { m_hex->undoStack()->redo(); });
     editMenu->addSeparator();
-    editMenu->addAction("&Go to offset…", QKeySequence("Ctrl+G"),
-                        this, [this] {
+    auto *gotoAct = new QAction("&Go to offset…", this);
+    gotoAct->setShortcut(QKeySequence("Ctrl+G"));
+    connect(gotoAct, &QAction::triggered, this, [this] {
         if (m_buffer->size() == 0) return;
         bool ok = false;
         const QString txt = QInputDialog::getText(this, "Go to offset",
@@ -184,8 +188,8 @@ void MainWindow::buildUi()
             : s.toLongLong(&numOk, 10);
         if (numOk) m_hex->gotoOffset(off);
     });
-    editMenu->addSeparator();
-    editMenu->addAction("&Fill…", this, [this] {
+    auto *fillAct = new QAction("&Fill…", this);
+    connect(fillAct, &QAction::triggered, this, [this] {
         if (m_buffer->size() == 0) return;
         const qsizetype bufLast = m_buffer->size() - 1;
         const bool hasSel = m_hex->hasSelection();
@@ -274,7 +278,8 @@ void MainWindow::buildUi()
                 .arg(n).arg(s, 0, 16).arg(e, 0, 16).arg(pat.size()).toUpper(),
             5000);
     });
-    editMenu->addAction("&Copy range…", this, [this] {
+    auto *copyAct = new QAction("&Copy range…", this);
+    connect(copyAct, &QAction::triggered, this, [this] {
         if (m_buffer->size() == 0) return;
         const qsizetype bufLast = m_buffer->size() - 1;
         const bool hasSel = m_hex->hasSelection();
@@ -364,7 +369,8 @@ void MainWindow::buildUi()
             QString("Copied %1 bytes from 0x%2 to 0x%3")
                 .arg(n).arg(ss, 0, 16).arg(ds, 0, 16).toUpper(), 5000);
     });
-    editMenu->addAction("&Move range…", this, [this] {
+    auto *moveAct = new QAction("&Move range…", this);
+    connect(moveAct, &QAction::triggered, this, [this] {
         if (m_buffer->size() == 0) return;
         const qsizetype bufLast = m_buffer->size() - 1;
         const bool hasSel = m_hex->hasSelection();
@@ -444,10 +450,12 @@ void MainWindow::buildUi()
             QString("Moved %1 bytes from 0x%2 to 0x%3")
                 .arg(n).arg(ss, 0, 16).arg(ds, 0, 16).toUpper(), 5000);
     });
-    auto *scMenu = editMenu->addMenu("Split / &Combine");
+    auto *scMenu = new QMenu("Split / &Combine", this);
     scMenu->addAction("&Split buffer to two files…", this, &MainWindow::onSplitBuffer);
     scMenu->addAction("Co&mbine two files…", this, &MainWindow::onCombineFiles);
-    editMenu->addAction("&Find bytes…", QKeySequence::Find, this, [this] {
+    auto *findAct = new QAction("&Find bytes…", this);
+    findAct->setShortcut(QKeySequence::Find);
+    connect(findAct, &QAction::triggered, this, [this] {
         if (m_buffer->size() == 0) return;
 
         QDialog dlg(this);
@@ -590,7 +598,9 @@ void MainWindow::buildUi()
                 : QString("Match at 0x%1").arg(hit, 0, 16).toUpper(),
             6000);
     });
-    editMenu->addAction("Find &next", QKeySequence("F3"), this, [this] {
+    auto *findNextAct = new QAction("Find &next", this);
+    findNextAct->setShortcut(QKeySequence("F3"));
+    connect(findNextAct, &QAction::triggered, this, [this] {
         if (m_lastFindBytes.isEmpty() || m_buffer->size() == 0) return;
         const qsizetype from = m_hex->cursorOffset() + 1;
         const qsizetype hit = m_hex->findBytes(m_lastFindBytes, from);
@@ -616,6 +626,19 @@ void MainWindow::buildUi()
             msg = QString("Match at 0x%1").arg(hit, 0, 16).toUpper();
         statusBar()->showMessage(msg, 6000);
     });
+
+    // Append the Edit actions in logical order: search/navigate, then range
+    // edits, then split/combine. (Undo/Redo + separator were added in place.)
+    editMenu->addAction(findAct);
+    editMenu->addAction(findNextAct);
+    editMenu->addAction(gotoAct);
+    editMenu->addSeparator();
+    editMenu->addAction(fillAct);
+    editMenu->addAction(copyAct);
+    editMenu->addAction(moveAct);
+    editMenu->addSeparator();
+    editMenu->addMenu(scMenu);
+
     m_undoAct->setEnabled(false);
     m_redoAct->setEnabled(false);
     // Tab construction runs later in buildUi(); QTimer::singleShot defers the
@@ -624,25 +647,29 @@ void MainWindow::buildUi()
     QTimer::singleShot(0, this, [this] { onCurrentTabChanged(0); });
 
     auto *deviceMenu = menuBar()->addMenu("&Device");
+    // Setup
     auto *selectAct = deviceMenu->addAction("&Select chip…");
     selectAct->setShortcut(QKeySequence("Ctrl+L"));
     auto *detectAct = deviceMenu->addAction("&Detect programmer");
+    deviceMenu->addSeparator();
+    // Inspect (non-destructive)
+    m_detectIdAct = deviceMenu->addAction("Detect chip &ID…");
+    m_detectIdAct->setShortcut(QKeySequence("Ctrl+I"));
+    m_detectIdAct->setEnabled(false);
     m_readAct = deviceMenu->addAction("&Read chip…");
     m_readAct->setShortcut(QKeySequence("Ctrl+R"));
     m_readAct->setEnabled(false);
     m_verifyAct = deviceMenu->addAction("&Verify chip…");
     m_verifyAct->setShortcut(QKeySequence("Ctrl+Y"));
     m_verifyAct->setEnabled(false);
-    m_detectIdAct = deviceMenu->addAction("Detect chip &ID…");
-    m_detectIdAct->setShortcut(QKeySequence("Ctrl+I"));
-    m_detectIdAct->setEnabled(false);
-    m_blankCheckAct = deviceMenu->addAction("&Blank check…");
-    m_blankCheckAct->setShortcut(QKeySequence("Ctrl+B"));
-    m_blankCheckAct->setEnabled(false);
     deviceMenu->addSeparator();
+    // Modify (destructive): erase → confirm blank → write
     m_eraseAct = deviceMenu->addAction("&Erase chip…");
     m_eraseAct->setShortcut(QKeySequence("Ctrl+E"));
     m_eraseAct->setEnabled(false);
+    m_blankCheckAct = deviceMenu->addAction("&Blank check…");
+    m_blankCheckAct->setShortcut(QKeySequence("Ctrl+B"));
+    m_blankCheckAct->setEnabled(false);
     m_writeAct = deviceMenu->addAction("&Write chip…");
     m_writeAct->setShortcut(QKeySequence("Ctrl+W"));
     m_writeAct->setEnabled(false);
@@ -663,11 +690,12 @@ void MainWindow::buildUi()
     tb->addAction(selectAct);
     tb->addSeparator();
     tb->addAction(detectAct);
+    tb->addAction(m_detectIdAct);
     tb->addAction(m_readAct);
     tb->addAction(m_verifyAct);
-    tb->addAction(m_detectIdAct);
-    tb->addAction(m_blankCheckAct);
+    tb->addSeparator();
     tb->addAction(m_eraseAct);
+    tb->addAction(m_blankCheckAct);
     tb->addAction(m_writeAct);
 
     // Ctrl+M as a keyboard convenience for toggling maximise. The title-bar

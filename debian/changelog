@@ -1,3 +1,13 @@
+xgecu-gui (0.5.1-1) unstable; urgency=medium
+
+  * Reorganize the menus into a logical workflow order: File = Open / Open at
+    offset / Save; Edit groups search (Find/Find next/Go to) then range edits
+    (Fill/Copy/Move) then Split/Combine; Device groups inspect (Detect ID/
+    Read/Verify) then modify (Erase/Blank check/Write), with Erase before
+    Blank check. Toolbar mirrors the Device order. Added Ctrl+O / Ctrl+S.
+
+ -- Xecaz <xecaz@xecaz.com>  Sun, 31 May 2026 22:00:00 +0200
+
 xgecu-gui (0.5.0-1) unstable; urgency=medium
 
   * Load and save Intel HEX and Motorola S-record files (auto-detected on
