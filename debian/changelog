@@ -1,3 +1,21 @@
+xgecu-gui (0.5.0-1) unstable; urgency=medium
+
+  * Load and save Intel HEX and Motorola S-record files (auto-detected on
+    open; format chosen by extension/filter on save), reusing minipro's
+    parsers. Raw binary still works.
+  * "Open at offset…": merge a file into the current buffer without clobbering
+    the rest, with a rebase-to-offset vs honor-absolute-addresses toggle.
+  * "Move range…": move a block and fill the vacated source (undoable).
+  * Split / Combine: de-interleave a buffer into two files (even/odd or
+    halves) and interleave/concatenate two files back into the buffer — handy
+    for 8/16-bit EPROM sets.
+  * Auto serial-number production mode: patch an incrementing/date/random
+    serial (ASCII/binary/BCD) into the buffer on each Write, advanced and
+    optionally logged after success. Shown in the Write dialog + a status
+    indicator; the buffer/undo state is never mutated.
+
+ -- Xecaz <xecaz@xecaz.com>  Sun, 31 May 2026 20:00:00 +0200
+
 xgecu-gui (0.4.0-1) unstable; urgency=medium
 
   * ZIF socket preview is now programmer-aware: socket size and chip-insertion

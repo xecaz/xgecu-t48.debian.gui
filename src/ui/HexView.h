@@ -2,6 +2,9 @@
 #pragma once
 
 #include <QAbstractScrollArea>
+#include <QByteArray>
+#include <QList>
+#include <QPair>
 #include <QPointer>
 #include <QUndoStack>
 
@@ -36,6 +39,22 @@ public:
     // Source is snapshotted up-front, so src/dst ranges may overlap freely.
     // Returns the number of bytes actually written (clamped to buffer).
     qsizetype copyRange(qsizetype src, qsizetype length, qsizetype dst);
+
+    // Move `length` bytes from `src` to `dst`, then fill the vacated source
+    // (minus any dst overlap) with `fillByte`. Single undoable step,
+    // overlap-safe. Returns bytes written to dst.
+    qsizetype moveRange(qsizetype src, qsizetype length, qsizetype dst,
+                        quint8 fillByte);
+
+    // Overlay external `src` bytes into the buffer at `dst`, leaving the rest
+    // untouched. Single undoable step. Returns bytes written (clamped).
+    qsizetype overlayBytes(qsizetype dst, const QByteArray &src);
+
+    // Overlay address-keyed segments: each (addr, bytes) is written at
+    // baseOffset+addr. One undoable step. Returns total bytes written (clamped),
+    // so the caller can detect how many fell out of bounds.
+    qsizetype overlaySegments(const QList<QPair<quint32, QByteArray>> &segments,
+                              qsizetype baseOffset);
 
     // Search for `needle` starting at `from` (inclusive). Returns -1 if not
     // found. Wraps around to the start of the buffer if not found tailward.

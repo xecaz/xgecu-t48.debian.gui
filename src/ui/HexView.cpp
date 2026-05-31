@@ -122,6 +122,37 @@ private:
     QByteArray m_pattern;
     QList<quint8> m_old;
 };
+
+// A set of (offset → value) writes applied as one undoable step. Callers
+// pre-clamp offsets to the buffer and snapshot any payload up front, so this
+// safely backs both overlay-merge and move-block (including overlap).
+class BatchWriteCommand : public QUndoCommand {
+public:
+    BatchWriteCommand(BufferModel *m, const QString &text,
+                      QList<QPair<qsizetype, quint8>> writes)
+        : QUndoCommand(text), m_model(m), m_writes(std::move(writes))
+    {
+        if (!m) return;
+        m_old.reserve(m_writes.size());
+        for (const auto &w : m_writes) m_old.push_back(m->byteAt(w.first));
+    }
+    void redo() override
+    {
+        if (!m_model) return;
+        for (const auto &w : m_writes) m_model->setByteAt(w.first, w.second);
+    }
+    void undo() override
+    {
+        if (!m_model) return;
+        for (qsizetype i = 0; i < m_writes.size(); ++i)
+            m_model->setByteAt(m_writes[i].first, m_old[i]);
+    }
+
+private:
+    QPointer<BufferModel> m_model;
+    QList<QPair<qsizetype, quint8>> m_writes;
+    QList<quint8> m_old;
+};
 }  // namespace
 
 HexView::HexView(QWidget *parent) : QAbstractScrollArea(parent)
@@ -230,6 +261,72 @@ qsizetype HexView::copyRange(qsizetype src, qsizetype length, qsizetype dst)
     if (length <= 0) return 0;
     m_undo.push(new CopyCommand(m_model, src, length, dst));
     return length;
+}
+
+qsizetype HexView::moveRange(qsizetype src, qsizetype length, qsizetype dst,
+                             quint8 fillByte)
+{
+    if (!m_model || length <= 0 || src < 0 || dst < 0) return 0;
+    const qsizetype bytes = m_model->size();
+    if (src >= bytes || dst >= bytes) return 0;
+    length = qMin(length, bytes - src);
+    length = qMin(length, bytes - dst);
+    if (length <= 0) return 0;
+
+    QList<QPair<qsizetype, quint8>> writes;
+    writes.reserve(length * 2);
+    for (qsizetype i = 0; i < length; ++i)  // snapshot src → dst writes
+        writes.append({dst + i, m_model->byteAt(src + i)});
+    for (qsizetype off = src; off < src + length; ++off)  // vacated minus overlap
+        if (off < dst || off >= dst + length)
+            writes.append({off, fillByte});
+
+    m_undo.push(new BatchWriteCommand(
+        m_model,
+        QString("move 0x%1..0x%2 → 0x%3")
+            .arg(src, 0, 16).arg(src + length - 1, 0, 16).arg(dst, 0, 16),
+        std::move(writes)));
+    return length;
+}
+
+qsizetype HexView::overlayBytes(qsizetype dst, const QByteArray &src)
+{
+    if (!m_model || dst < 0 || src.isEmpty()) return 0;
+    const qsizetype bytes = m_model->size();
+    QList<QPair<qsizetype, quint8>> writes;
+    for (qsizetype i = 0; i < src.size(); ++i) {
+        const qsizetype off = dst + i;
+        if (off >= 0 && off < bytes)
+            writes.append({off, static_cast<quint8>(src.at(i))});
+    }
+    if (writes.isEmpty()) return 0;
+    m_undo.push(new BatchWriteCommand(
+        m_model,
+        QString("overlay %1 bytes @ 0x%2").arg(writes.size()).arg(dst, 0, 16),
+        std::move(writes)));
+    return writes.size();
+}
+
+qsizetype HexView::overlaySegments(
+    const QList<QPair<quint32, QByteArray>> &segments, qsizetype baseOffset)
+{
+    if (!m_model) return 0;
+    const qsizetype bytes = m_model->size();
+    QList<QPair<qsizetype, quint8>> writes;
+    for (const auto &seg : segments) {
+        const qsizetype base = baseOffset + static_cast<qsizetype>(seg.first);
+        for (qsizetype i = 0; i < seg.second.size(); ++i) {
+            const qsizetype off = base + i;
+            if (off >= 0 && off < bytes)
+                writes.append({off, static_cast<quint8>(seg.second.at(i))});
+        }
+    }
+    if (writes.isEmpty()) return 0;
+    m_undo.push(new BatchWriteCommand(
+        m_model,
+        QString("overlay %1 bytes (addressed)").arg(writes.size()),
+        std::move(writes)));
+    return writes.size();
 }
 
 qsizetype HexView::findBytes(const QByteArray &needle, qsizetype from) const

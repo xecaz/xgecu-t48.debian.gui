@@ -2,7 +2,7 @@
 cmake_minimum_required(VERSION 3.21)
 
 project(xgecu-gui
-    VERSION 0.4.0
+    VERSION 0.5.0
     DESCRIPTION "Debian GUI for XGecu T48/T56/TL866II+ universal programmers"
     LANGUAGES C CXX)
 
@@ -115,8 +115,14 @@ qt_add_executable(xgecu-gui
     src/ui/ThemeManager.h
     src/ui/PreferencesDialog.cpp
     src/ui/PreferencesDialog.h
+    src/ui/SerializationDialog.cpp
+    src/ui/SerializationDialog.h
     src/core/ChipDatabase.cpp
     src/core/ChipDatabase.h
+    src/core/FileFormat.cpp
+    src/core/FileFormat.h
+    src/core/SerializationConfig.cpp
+    src/core/SerializationConfig.h
     src/core/Programmer.cpp
     src/core/Programmer.h
     src/core/ProgrammerWorker.cpp

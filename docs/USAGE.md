@@ -12,9 +12,13 @@ A guided tour of the GUI. Assumes the app is installed (`.deb` or `cmake --insta
 - [Detect chip ID — sanity-check the selection](#detect-chip-id--sanity-check-the-selection)
 - [Saving and loading buffers](#saving-and-loading-buffers)
 - [Editing the buffer](#editing-the-buffer)
+- [Splitting & combining buffers](#splitting--combining-buffers)
 - [Erasing a chip](#erasing-a-chip)
 - [Writing a chip](#writing-a-chip)
+- [Fuses & lock bits](#fuses--lock-bits)
+- [Serial-number production mode](#serial-number-production-mode)
 - [Code vs Data (EEPROM) tabs](#code-vs-data-eeprom-tabs)
+- [Preferences: themes & fonts](#preferences-themes--fonts)
 - [Troubleshooting](#troubleshooting)
 
 ---
@@ -52,10 +56,10 @@ gsettings set org.gnome.desktop.wm.preferences button-layout 'appmenu:minimize,m
 | --- | --- |
 | **Top banner** | Programmer model + firmware on the left, currently-selected chip on the right. Both update live. |
 | **Toolbar** | Device actions: Select chip, Detect programmer, Read, Verify, Detect chip ID, Blank check, Erase, Write. |
-| **Tabs** | One per memory area — **Code** is always present; **Data (EEPROM)** appears when the bound chip has separate EEPROM. A leading `●` on a tab means that buffer has unsaved edits. |
+| **Tabs** | One per memory area — **Code** is always present; **Data (EEPROM)** appears when the bound chip has separate EEPROM; **Fuses** appears for chips with config/lock bits (AVR/PIC). A leading `●` on a tab means that buffer has unsaved edits. |
 | **Hex view** | Editable. Click to position, drag or Shift+arrow to select, type to overwrite. Edited bytes turn red until you save the buffer to disk or write it to the chip. |
-| **Right panel** | ZIF-socket preview: which pins the chip occupies, where pin 1 sits, where the lever is. |
-| **Status bar** | Operation results, chip-binding details, find/search messages. |
+| **Right panel** | ZIF-socket preview: which pins the chip occupies, where pin 1 sits, where the lever is — adapts to the detected programmer (T48/T56/TL866II+ orient chips differently). |
+| **Status bar** | Operation results, chip-binding details, find/search messages, and (when serial numbering is on) a `● SN: next …` indicator. |
 
 Key shortcuts:
 
@@ -67,10 +71,12 @@ Key shortcuts:
 | `Ctrl+I` | Detect chip ID… |
 | `Ctrl+B` | Blank check… |
 | `Ctrl+E` | Erase chip… |
-| `Ctrl+W` | Write buffer to chip… |
+| `Ctrl+W` | Write chip… |
 | `Ctrl+F` | Find bytes… |
 | `F3` | Find next |
 | `Ctrl+G` | Go to offset… |
+| `Ctrl+Shift+C` | Copy current address (or right-click in the hex view) |
+| `Ctrl+,` | Preferences… (themes & fonts) |
 | `Ctrl+Z` / `Ctrl+Y` | Undo / Redo (hex edits) |
 | `Ctrl+M` | Toggle maximize |
 
@@ -79,10 +85,11 @@ Key shortcuts:
 ## Reading a chip
 
 1. Plug in the programmer. The banner should say `Programmer: T48` (or T56 / TL866II+) with a firmware version. If it says **detecting…** for more than a couple of seconds, see [Troubleshooting](#troubleshooting).
-2. Insert the chip — the ZIF preview tells you exactly how:
-   - **Top-justify** the chip in the socket (closest to the IC↑ arrow on the case, opposite end from the lever).
-   - **Notch faces UP**, away from the lever.
-   - Pin 1 lines up with the yellow dot on the diagram.
+2. Insert the chip — **follow the ZIF preview on the right**, which adapts to your programmer (the T48, T56 and TL866II+ orient chips differently):
+   - On the **T48**: top-justified, notch UP (away from the lever), pin 1 at the top-left by the IC↑ arrow.
+   - On the **TL866II+**: bottom-justified near the lever, notch DOWN, pin 1 bottom-right.
+   - On the **T56**: top-justified but notch DOWN, pin 1 bottom-right.
+   - In every case, the **pin-1 dot and notch on the diagram** show the exact orientation — match them.
 3. Click **Device → Select chip…** (Ctrl+L). The dialog shows ~32,000 supported chips plus ~5,000 grayed-out Windows-only entries (those you'd need Xgpro for). Use the search box. Pick the right manufacturer — many parts have signature differences between e.g. Atmel and Microchip-rebranded fabs.
 4. Click **Device → Read chip…** (Ctrl+R). A progress dialog appears with a Cancel button (block-boundary cooperative). When it finishes, the hex view fills with the chip's contents.
 5. Status bar reports `Read <N> bytes from code memory`.
@@ -103,8 +110,9 @@ It's a good idea to run Detect chip ID whenever you bind a new chip, before any 
 
 ## Saving and loading buffers
 
-- **File → Open buffer…** loads a raw binary file into the active tab. Drag-and-drop a file onto the window does the same thing.
-- **File → Save buffer…** writes the active buffer to disk and clears the red "dirty" coloring.
+- **File → Open buffer…** loads a file into the active tab. The format is **auto-detected** — Intel HEX, Motorola S-record, or raw binary. Drag-and-drop a file onto the window does the same thing.
+- **File → Save buffer…** writes the active buffer to disk and clears the red "dirty" coloring. Pick the format from the file-type filter, or just type a known extension (`.hex` → Intel HEX, `.s19`/`.srec` → S-record, anything else → raw binary).
+- **File → Open at offset…** merges a file *into* the current buffer without clobbering the rest — handy for assembling several images into one larger EEPROM. Choose the destination offset and whether to **rebase the file to that offset** or **honor its absolute addresses**. It's one undo step, and bytes that fall past the end of the buffer are reported and skipped.
 
 The "code" and "data" tabs save to separate files — they're independent buffers.
 
@@ -125,8 +133,17 @@ The hex view is fully editable.
 
 - **Fill…** — operate on the current selection (or the whole buffer if nothing is selected). Specify start, end, and a hex pattern of any length. A four-byte pattern like `EA F1 00 2C` will tile across the range. One undo step.
 - **Copy range…** — copy `[src_start, src_end]` into a destination offset. Source bytes are snapshotted up-front, so overlapping ranges (e.g. copy `0x0..0xFF` into `0x80`) work correctly. One undo step.
+- **Move range…** — like Copy range, but the vacated source bytes (the part that doesn't overlap the destination) are filled with a byte you choose (default `FF`). One undo step, overlap-safe.
 - **Find bytes…** (Ctrl+F) — pattern in **Hex**, **ASCII text**, or **Decimal bytes**. Picker shows live preview of the bytes being searched. `F3` finds next, wraps around, and tells you when there are no more matches after the cursor.
 - **Go to offset…** (Ctrl+G) — decimal or `0x…` hex.
+- **Copy address** — right-click in the hex view (or `Ctrl+Shift+C`) to copy the cursor's address (and the selection start/end) as `0x…`, ready to paste into the Go-to / Fill / Copy / Move dialogs.
+
+## Splitting & combining buffers
+
+For 16-bit ROMs that have to be programmed into two 8-bit EPROMs (and the reverse), use **Edit → Split / Combine**:
+
+- **Split buffer to two files…** — pick a range and a mode: **de-interleave** (file A gets the even bytes, file B the odd) or **split in halves** (A = low half, B = high half). Each output file's format follows its extension (`.bin`/`.hex`/`.s19`).
+- **Combine two files…** — pick two files and either **interleave** them (A = even bytes, B = odd → a 16-bit image) or **concatenate** (A then B). The result replaces the current buffer (you're warned if it has unsaved edits).
 
 ---
 
@@ -143,19 +160,40 @@ The hex view is fully editable.
 
 ## Writing a chip
 
-**Device → Write buffer to chip…** (Ctrl+W). Active tab determines what gets written (Code or Data).
+**Device → Write chip…** (Ctrl+W). Active tab determines what gets written (Code or Data).
 
 Requirements:
 
 - A chip is bound and the buffer for the active tab is **exactly the chip's** code-memory (or data-memory) size. Open a matching-size file, or Read first to set the buffer up.
 - Most EEPROM/flash chips also need an **Erase** first, unless the chip you're targeting is already blank or only differs from the existing contents by bits you can program (`1 → 0`).
 
-The dialog shows the chip name, the buffer size, and offers:
+The dialog shows the chip name, the buffer size, the **programming voltages** the programmer will apply for this chip (VPP, VDD-write, VCC-verify, pulse delay — set automatically from the chip's metadata, not adjustable here), and offers:
 
 - **Auto-verify after write** (default on) — re-reads the chip in the same transaction and byte-compares against the source buffer. Result is reported as `Wrote N bytes — auto-verify OK` or with the precise mismatch counts.
 - **Write** vs **Write (force)** — the latter skips the pre-write blank-probe. The probe refuses if the chip's first block reads all `0xFF` AND the buffer is not itself all `0xFF` (so writing 0xFF over a possibly-empty socket isn't blocked unnecessarily).
 
+If [serial numbering](#serial-number-production-mode) is on, the dialog also shows the serial that will be patched in before writing.
+
 Cancel mid-write is cooperative on block boundaries. A cancelled write leaves the chip in a partially-written state — re-erase before retrying.
+
+## Fuses & lock bits
+
+For MCUs that carry configuration fuses (AVR, PIC, 8051…), a **Fuses** tab appears. It's a generic, mask-aware editor driven straight from minipro's metadata:
+
+- One hex field per fuse (e.g. `lfuse` / `hfuse` / `efuse`) and per lock item, each showing its default and mask.
+- **Read from chip** fills the fields; **Reset to defaults** loads the manufacturer values; **Write fuses** and **Write lock bits** are *separate* buttons (lock bits can usually only be loosened by a full chip erase, so they're deliberately a distinct, warned action).
+- Values are shown as the meaningful byte (e.g. `lfuse 0x62`) even on parts minipro reports as 16-bit, and the exact bytes minipro applies are reconstructed on write. Each write is read-back-verified.
+
+⚠ Fuses configure clock source, reset, bootloader, brown-out, etc. A wrong value (e.g. selecting an external clock that isn't present, or disabling the programming interface) can make a chip unresponsive to ISP — though the T48 can usually recover it via high-voltage programming. Change deliberately and keep a backup.
+
+## Serial-number production mode
+
+For small production runs, **Device → Serial numbers…** patches a unique serial into the buffer on every Write:
+
+- Configure the **address**, **width**, **format** (ASCII decimal, ASCII hex, binary little/big-endian, packed BCD), **start value** and **step**.
+- The serial is patched into a *copy* of the buffer at write time — your on-screen buffer, undo history and dirty markers are never touched.
+- After each **successful** write the value auto-advances and is saved immediately (so a crash can't reuse a serial); if you set a **log file**, each burned serial is appended with a timestamp.
+- A `● SN: next …` indicator in the status bar shows it's armed. The Write dialog shows the exact serial about to be written (and warns if it wouldn't fit).
 
 ---
 
@@ -178,6 +216,17 @@ When you bind such a chip the **Data (EEPROM)** tab appears. Each tab:
 - Blank check operates on the active area.
 
 Chips without a separate EEPROM area (UV-EPROMs, NOR flash, etc.) only get the Code tab.
+
+---
+
+## Preferences: themes & fonts
+
+**File → Preferences…** (Ctrl+,):
+
+- **Theme** — Light, Dark, **Hacker** (green-on-black), or **Amber** (amber-on-black). The whole UI recolours, including the hex view and the ZIF-socket preview.
+- **UI font size** and **Hex-editor font size** — set independently (the monospace hex grid usually wants a different size than the rest of the UI).
+
+Changes preview live; **Cancel** reverts; **Restore Defaults** goes back to Light / 10pt. Your choice is saved and restored on the next launch.
 
 ---
 

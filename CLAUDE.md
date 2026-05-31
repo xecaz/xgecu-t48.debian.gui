@@ -10,12 +10,12 @@ Window title: `XGecu T-48/T-56/TL866II+ by Xecaz`. About box credits Xecaz + Cla
 
 ## Layout
 
-- `src/core/` — non-Qt-Widgets logic: `Programmer` + `ProgrammerWorker` (on a dedicated `QThread`), `ChipDatabase`, `BufferModel` (with dirty tracking + `dirtyChanged` signal).
-- `src/ui/` — Qt widgets: `MainWindow`, `ChipSelectDialog`, `ZifSocketView`, `HexView`, `FuseEditorWidget`, `PreferencesDialog`, plus `Theme`/`ThemeManager` (appearance).
+- `src/core/` — non-Qt-Widgets logic: `Programmer` + `ProgrammerWorker` (on a dedicated `QThread`), `ChipDatabase`, `BufferModel` (with dirty tracking + `dirtyChanged` signal), `FileFormat` (HEX/S-record/binary decode-encode + split/combine transforms), `SerializationConfig` (serial-number production).
+- `src/ui/` — Qt widgets: `MainWindow`, `ChipSelectDialog`, `ZifSocketView`, `HexView`, `FuseEditorWidget`, `PreferencesDialog`, `SerializationDialog`, plus `Theme`/`ThemeManager` (appearance).
 - `third_party/minipro/` — **git submodule** of `https://gitlab.com/DavidGriffith/minipro.git`, pinned. Clone with `--recurse-submodules`.
 - `scripts/merge_chip_lists.py` — combines `third_party/minipro/infoic.xml` + `../T48_List.txt` into `data/chips_merged.json`.
 - `data/chips_merged.json` — generated chip catalog (~9 MB raw; gets Qt-resource-compressed in the binary). Committed for now so building doesn't require running the merge first.
-- `tests/` — Qt Test unit tests (`test_chip_database`, `test_buffer_model`).
+- `tests/` — Qt Test unit tests (`test_chip_database`, `test_buffer_model`, `test_file_format` — HEX/S-record round-trips incl. >64K ELA, split/combine transforms, serial render/patch/persist).
 - `tests/live/test_live_programmer.cpp` — live-hardware smoke tests, each method `QSKIP`s unless `XGECU_LIVE_TESTS=1`. The default `ctest` run stays green without hardware.
 - `debian/` — packaging (`control`, `rules`, `changelog`, `copyright`, `source/format`, `postinst`, `postrm`). `dpkg-buildpackage -b -us -uc` builds the `.deb` into the parent dir. `debian/rules` uses `--buildsystem=cmake+ninja` (configure AND build via Ninja — don't reintroduce a bare `-GNinja` under the plain `cmake` buildsystem, which makes debhelper run `make` against a Ninja build dir and fail). Runtime deps are auto-filled by `dh_shlibdeps`; the dbgsym package is a normal side-product.
 - `packaging/xgecu-gui.desktop` — application launcher.
@@ -154,6 +154,17 @@ The whole path is exercised read-only against live silicon by `readFusesFromAtme
 
 The `Theme` struct (`Theme.h`) holds the `QPalette` **plus accent colors** for the custom painters, because those widgets don't get their colors from the palette. Every value that used to be a hardcoded literal is now a `Theme` field: HexView dirty-byte red; all of ZifSocketView (socket body, IC↑ text, lever stem + ball gradient/outline, idle/active pins, pin text, chip body, pin-1 marker); ChipSelectDialog's Windows-only row color. Custom widgets read `ThemeManager::instance().theme().<field>` in `paintEvent` and repaint on the `changed()` signal (HexView also rebuilds its monospace font from `hexFontSize()`). Standard widgets repaint automatically from the app-palette change. To add/retune a theme, edit the one table in `ThemeManager::makeTheme()` — keep `pinActive` vs `pinIdle` and `pin1Marker` legible per theme (Hacker/Amber use lime / pale-amber pin-1 dots so they don't blend into the active-pin color).
 
+## Buffer / file features (`FileFormat`, serialization)
+
+`src/core/FileFormat.{h,cpp}` is a thin C++ front-end (`extern "C"`) over minipro's in-tree `read/write_hex_file` + `read/write_srec_file` (linked from `libminipro.a`; its `INTERFACE_INCLUDE_DIRECTORIES` already exposes `ihex.h`/`srec.h`). Key gotchas baked in: the C readers walk the input with `strchr`, so input is **NUL-terminated**; they don't report parsed length, so the real extent is recovered by the **sentinel-diff** trick — parse into a `0x00`- and a `0xFF`-filled buffer; bytes equal in both are "covered". `decode()` returns a flat blob trimmed to the last covered byte; `decodeWithAddresses()` returns contiguous `(addr,bytes)` segments. `FileFormat` also holds the pure split/combine transforms (`deinterleaveEven/Odd`, `interleave`, `firstHalf/secondHalf`).
+
+- **Load/Save** (`loadBufferFromPath` / Save handler): auto-detect HEX/S-record/binary on open; save format by extension + a type filter.
+- **Open at offset…** (File menu, `onOpenAtOffset`): merge a file into the current buffer via `HexView::overlayBytes`/`overlaySegments` (one undoable `BatchWriteCommand`), with a **rebase-to-offset** (flatten from the file's lowest address) vs **honor-absolute-addresses** radio. Clamps to the buffer; reports out-of-bounds bytes.
+- **Move range…** (Edit menu): `HexView::moveRange` — a `BatchWriteCommand` that writes src→dst then fills the vacated source (minus dst overlap) with a chosen byte; overlap-safe (payload snapshotted up front).
+- **Split / Combine** (Edit submenu): split the buffer (even/odd or halves) to two files; combine two files (interleave or concatenate) back into the buffer.
+
+**Auto serial-number production mode** (`SerializationConfig` + `SerializationDialog`, Device → "Serial numbers…"): a serial (`AsciiDec`/`AsciiHex`/`BinLE`/`BinBE`/`Bcd`, configurable address/width/start/step) is patched into a **copy** of the buffer right before each Write — `Programmer::writeMemory` takes the bytes by value, so `BufferModel` (undo/dirty/visible bytes) is never touched. On a successful write, `onWriteFinished` logs `<serial>\t<ISO-time>` (if a log path is set), `advance()`s, and `save()`s immediately (so a crash never reuses a serial). `patchSerial()` is a free function (unit-tested). Shown in the Write confirmation dialog + a status-bar indicator. Persisted under QSettings `serialization/`.
+
 ## Programming voltages
 
 **minipro sets VPP / VDD-write / VCC-verify / pulse-delay automatically from each chip's `infoic.xml` metadata** (loaded into `device_t.voltages` + `pulse_delay`, applied in `begin_transaction`). We do **not** adjust them, and the merge doesn't capture them. For confidence, `openChip` emits `chipVoltages(ChipVoltages)`: the worker decodes the encoded bytes to volts with `voltName()` — a value-match against `device->vpp_table`/`vcc_table` (or the `bb_*` tables when `flags.custom_protocol` is set), mirroring minipro's own `get_parameter`. MainWindow shows the four values in the **Write confirmation dialog**. Per-chip voltage *override* (`minipro_set_voltages`, gated on `flags.can_adjust_*`) remains a niche TODO.
@@ -191,12 +202,14 @@ If the user has an original EEPROM in the socket without a backup, the rule is: 
 - ✅ Generic fuse / config + lock-bit editor (`FuseEditorWidget`), mask-aware, read/write/verify, separate lock write with warnings.
 - ✅ HexView copy-address (right-click / Ctrl+Shift+C) in the `0x…` form the Go-to / Fill / Copy dialogs accept.
 - ✅ Preferences dialog: Light/Dark/Hacker/Amber themes + independent UI & hex font sizes, live-applied and persisted (`ThemeManager`).
+- ✅ Intel HEX / S-record load+save; Open-at-offset merge; Move range; Split/Combine; auto serial-number production mode (see `## Buffer / file features`).
 - ✅ `.deb` packaging (debian/ tree + .desktop + SVG icon + udev rules); `dpkg-buildpackage` fixed to `cmake+ninja`.
 - ✅ Live-hardware test harness gated by `XGECU_LIVE_TESTS=1`.
 - ✅ ATmega328P verified on real silicon: detect, code/data round-trip, **and fuse read** all green in the live harness.
 
 ## Not yet
 
+- **Conveyor-belt / mass-production mode** (next up). A "program multiple chips" tickbox that, after each successful Write, prompts "insert the next blank chip" and loops the Write — auto-advancing the serial each round when serialization is on — with a programmed-count display. Pairs directly with the serial-number mode; small to add now that serialization exists.
 - **Per-bit decode (CKDIV8 / SPIEN / BODLEVEL / BOOTRST …).** The editor is currently generic hex-per-fuse. Named-bit checkboxes would be friendlier but the bit-name tables are NOT in minipro — they'd be a UI-side lookup we'd maintain (gray area vs the "no custom chip definitions" rule). Deferred by choice.
 
 Verified on real silicon: the live fuse **write** round-trip (`fuseWriteRoundTripCkdiv8`, double-gated behind `XGECU_LIVE_FUSE_WRITE=1`) toggled CKDIV8 in LFUSE (`0x62`↔`0xE2`), confirmed read-back + that HFUSE/EFUSE stayed untouched, and restored the original. Note this chip's HFUSE reads `0xF9` (bootloader config); the T48 programs via HVPP so ISP/SPIEN state is irrelevant.

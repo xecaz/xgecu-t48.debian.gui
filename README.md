@@ -10,21 +10,34 @@ License: **GPL-3.0-or-later** (inherited from linking minipro).
 
 ## Status
 
-Verified end-to-end on a real T48 against a Microchip-fab AT27C256:
+Current release: **v0.5.0**. Verified on a real T48 against a Microchip-fab AT27C256 (UV-EPROM) and an ATmega328P (incl. a live fuse-write round-trip).
+
+**Device operations**
 - ✅ Programmer auto-detect (T48 / T56 / TL866II+)
-- ✅ Chip selection: 37k entries from the Windows DB, 32k of which minipro can program — the rest are shown grayed out with a "Windows-only" tag
-- ✅ ZIF socket placement preview (with the IC↑ arrow + lever orientation)
+- ✅ Chip selection: ~37k entries from the Windows DB, ~32k of which minipro can program — the rest are shown grayed out with a "Windows-only" tag
+- ✅ **Programmer-aware ZIF placement preview** — socket size + chip orientation follow the detected model (T48 48-pin top/notch-up, T56 56-pin, TL866II+ 40-pin bottom)
 - ✅ **Read**, **Verify**, **Blank check**, **Detect chip ID** (with reverse-lookup of mismatches)
 - ✅ **Erase** (gated on `can_erase`; pre-erase blank-probe to refuse empty sockets)
-- ✅ **Write** (size-strict, pre-write blank-probe, optional auto-verify)
-- ✅ Editable hex view with cursor, undo/redo, red highlight on unsaved edits, Goto offset
+- ✅ **Write** (size-strict, pre-write blank-probe, optional auto-verify) — the dialog shows the programming voltages (VPP / VDD / VCC / pulse) minipro will apply
+- ✅ **Fuse / config + lock-bit editor** for MCUs (AVR/PIC), mask-aware, read/write/verify with a separate, warned lock-bit write
+- ✅ Code + Data (EEPROM) tabs for chips with separate areas (AVR/PIC), each with its own buffer/undo/dirty state
+
+**Buffer & file tools**
+- ✅ Editable hex view: cursor, selection, undo/redo, red highlight on unsaved edits, **Fill**, **Copy range**, **Move range**, **Find** (hex/ASCII/decimal), **Go to**, **Copy address** (Ctrl+Shift+C)
+- ✅ **Intel HEX / Motorola S-record / raw binary** load + save (auto-detected on open)
+- ✅ **Open at offset** — merge files into a larger buffer (rebase or honor absolute addresses)
+- ✅ **Split / Combine** — de-interleave to two files or interleave/concatenate back (8/16-bit EPROM sets)
+- ✅ **Auto serial-number production mode** — incrementing/date/random serial patched per Write, advanced + logged
+
+**UI**
+- ✅ **Preferences**: Light / Dark / Hacker / Amber themes + independent UI & hex-editor font sizes (persisted)
+- ✅ `.deb` packaging (udev rules, `.desktop`, icon)
 
 Not yet:
-- Data-memory tab for chips with separate EEPROM areas (AVR/PIC)
-- Fuse / config-bit editor
-- ICSP wiring and per-chip voltage adjustment
-- Logic IC test, JEDEC PLD support
-- `.deb` packaging
+- Conveyor-belt / mass-production loop (auto-prompt for the next chip) — next up
+- Per-bit fuse decode (named CKDIV8 / SPIEN / … checkboxes)
+- ICSP wiring, per-chip voltage / SPI-clock override, Logic IC test, JEDEC PLD programming, SRAM test (all minipro-capable, just unwired)
+- NAND / eMMC / VGA-EDID — blocked upstream in minipro (no protocol code)
 
 ## Build (Debian 13)
 
@@ -60,12 +73,14 @@ sudo udevadm control --reload && sudo udevadm trigger
 
 ## Layout
 
-- `src/core/` — non-GUI logic: `Programmer` + `ProgrammerWorker` (on a dedicated `QThread`), `ChipDatabase`, `BufferModel` (with dirty tracking).
-- `src/ui/` — Qt widgets: `MainWindow`, `ChipSelectDialog`, `ZifSocketView`, `HexView`.
+- `src/core/` — non-GUI logic: `Programmer` + `ProgrammerWorker` (dedicated `QThread`), `ChipDatabase`, `BufferModel` (dirty tracking), `FileFormat` (HEX/S-record/binary + split/combine), `SerializationConfig` (serial numbers).
+- `src/ui/` — Qt widgets: `MainWindow`, `ChipSelectDialog`, `ZifSocketView`, `HexView`, `FuseEditorWidget`, `PreferencesDialog`, `SerializationDialog`, and `Theme`/`ThemeManager`.
 - `scripts/merge_chip_lists.py` — merges minipro's `infoic.xml` with the Windows `T48_List.txt` into `data/chips_merged.json`.
 - `data/chips_merged.json` — generated chip catalog, embedded via Qt resources at build time.
-- `third_party/minipro/` — git submodule of upstream [minipro](https://gitlab.com/DavidGriffith/minipro). Built by CMake (via its own Makefile) into `libminipro.a` and linked statically.
-- `tests/` — Qt Test unit tests for the chip DB and buffer model.
+- `third_party/minipro/` — git submodule of upstream [minipro](https://gitlab.com/DavidGriffith/minipro). Built by CMake (via its own Makefile) into `libminipro.a` and linked statically; its HEX/S-record parsers are reused for file I/O.
+- `tests/` — Qt Test unit tests: chip DB, buffer model, file formats (HEX/S-record round-trips, split/combine, serial render), plus a gated live-hardware harness.
+
+See [`CLAUDE.md`](CLAUDE.md) for the architecture/design notes.
 
 ## Credits
 

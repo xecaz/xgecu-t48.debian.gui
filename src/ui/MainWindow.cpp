@@ -12,6 +12,7 @@
 #include <QLineEdit>
 #include <QDragEnterEvent>
 #include <QDropEvent>
+#include <QDateTime>
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -38,9 +39,11 @@
 #include "FuseEditorWidget.h"
 #include "HexView.h"
 #include "PreferencesDialog.h"
+#include "SerializationDialog.h"
 #include "ZifSocketView.h"
 #include "core/BufferModel.h"
 #include "core/ChipDatabase.h"
+#include "core/FileFormat.h"
 
 namespace {
 QString findMiniproFile(const QString &name)
@@ -130,7 +133,20 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
             .arg(m_db->chips().size() - m_db->supportedCount())
             .arg(infoic.isEmpty() ? "  — infoic.xml NOT FOUND" : ""));
 
+    m_serial.load();
+    m_serialLabel = new QLabel(this);
+    statusBar()->addPermanentWidget(m_serialLabel);
+    updateSerialIndicator();
+
     QMetaObject::invokeMethod(this, &MainWindow::onDetect, Qt::QueuedConnection);
+}
+
+void MainWindow::updateSerialIndicator()
+{
+    if (!m_serialLabel) return;
+    m_serialLabel->setText(m_serial.enabled
+        ? QString("● SN: next %1").arg(QString::fromLatin1(m_serial.render().toHex().toUpper()))
+        : QString());
 }
 
 void MainWindow::buildUi()
@@ -138,6 +154,7 @@ void MainWindow::buildUi()
     auto *fileMenu = menuBar()->addMenu("&File");
     auto *openAct = fileMenu->addAction("&Open buffer…");
     auto *saveAct = fileMenu->addAction("&Save buffer…");
+    fileMenu->addAction("Open at &offset…", this, &MainWindow::onOpenAtOffset);
     fileMenu->addSeparator();
     fileMenu->addAction("&Preferences…", QKeySequence(QKeySequence::Preferences),
                         this, &MainWindow::onPreferences);
@@ -347,6 +364,89 @@ void MainWindow::buildUi()
             QString("Copied %1 bytes from 0x%2 to 0x%3")
                 .arg(n).arg(ss, 0, 16).arg(ds, 0, 16).toUpper(), 5000);
     });
+    editMenu->addAction("&Move range…", this, [this] {
+        if (m_buffer->size() == 0) return;
+        const qsizetype bufLast = m_buffer->size() - 1;
+        const bool hasSel = m_hex->hasSelection();
+        const qsizetype defStart = hasSel ? m_hex->selectionStart()
+                                          : m_hex->cursorOffset();
+        const qsizetype defEnd = hasSel
+            ? defStart + m_hex->selectionLength() - 1
+            : qMin<qsizetype>(defStart + 0xF, bufLast);
+
+        QDialog dlg(this);
+        dlg.setWindowTitle("Move range");
+        auto *form = new QFormLayout(&dlg);
+        auto *srcStart = new QLineEdit(QString("0x%1").arg(defStart, 0, 16).toUpper(), &dlg);
+        auto *srcEnd = new QLineEdit(QString("0x%1").arg(defEnd, 0, 16).toUpper(), &dlg);
+        auto *dstOff = new QLineEdit(QString("0x%1").arg(m_hex->cursorOffset(), 0, 16).toUpper(), &dlg);
+        auto *fill = new QLineEdit("FF", &dlg);
+        auto *summary = new QLabel(&dlg);
+        summary->setWordWrap(true);
+        form->addRow("Source start:", srcStart);
+        form->addRow("Source end (inclusive):", srcEnd);
+        form->addRow("Destination start:", dstOff);
+        form->addRow("Fill vacated source with (hex byte):", fill);
+        form->addRow(summary);
+
+        auto parseOffset = [bufLast](const QString &t, qsizetype *out) {
+            const QString s = t.trimmed();
+            if (s.isEmpty()) return false;
+            bool ok = false;
+            const qsizetype v = s.startsWith("0x", Qt::CaseInsensitive)
+                ? s.mid(2).toLongLong(&ok, 16) : s.toLongLong(&ok, 10);
+            if (!ok || v < 0 || v > bufLast) return false;
+            *out = v;
+            return true;
+        };
+        auto parseByte = [](const QString &t, quint8 *out) {
+            bool ok = false;
+            const uint v = t.trimmed().toUInt(&ok, 16);
+            if (!ok || v > 0xFF) return false;
+            *out = static_cast<quint8>(v);
+            return true;
+        };
+        auto refresh = [&] {
+            qsizetype ss = 0, se = 0, ds = 0; quint8 fb = 0;
+            const bool ok = parseOffset(srcStart->text(), &ss)
+                && parseOffset(srcEnd->text(), &se)
+                && parseOffset(dstOff->text(), &ds)
+                && parseByte(fill->text(), &fb);
+            if (!ok) { summary->setText("Enter offsets (0x… / decimal) and a hex fill byte."); return; }
+            if (se < ss) { summary->setText("Source end must be ≥ source start."); return; }
+            const qsizetype len = se - ss + 1;
+            summary->setText(QString("Move %1 bytes 0x%2→0x%3; vacated source filled with 0x%4.")
+                .arg(len).arg(ss, 0, 16).arg(ds, 0, 16)
+                .arg(fb, 2, 16, QChar('0')).toUpper());
+        };
+        QObject::connect(srcStart, &QLineEdit::textChanged, &dlg, refresh);
+        QObject::connect(srcEnd, &QLineEdit::textChanged, &dlg, refresh);
+        QObject::connect(dstOff, &QLineEdit::textChanged, &dlg, refresh);
+        QObject::connect(fill, &QLineEdit::textChanged, &dlg, refresh);
+        refresh();
+
+        auto *btns = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
+        btns->button(QDialogButtonBox::Ok)->setText("Move");
+        form->addRow(btns);
+        QObject::connect(btns, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
+        QObject::connect(btns, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+        if (dlg.exec() != QDialog::Accepted) return;
+
+        qsizetype ss = 0, se = 0, ds = 0; quint8 fb = 0xFF;
+        if (!parseOffset(srcStart->text(), &ss) || !parseOffset(srcEnd->text(), &se)
+            || !parseOffset(dstOff->text(), &ds) || se < ss
+            || !parseByte(fill->text(), &fb)) {
+            QMessageBox::warning(this, "Move range", "Invalid input.");
+            return;
+        }
+        const qsizetype n = m_hex->moveRange(ss, se - ss + 1, ds, fb);
+        statusBar()->showMessage(
+            QString("Moved %1 bytes from 0x%2 to 0x%3")
+                .arg(n).arg(ss, 0, 16).arg(ds, 0, 16).toUpper(), 5000);
+    });
+    auto *scMenu = editMenu->addMenu("Split / &Combine");
+    scMenu->addAction("&Split buffer to two files…", this, &MainWindow::onSplitBuffer);
+    scMenu->addAction("Co&mbine two files…", this, &MainWindow::onCombineFiles);
     editMenu->addAction("&Find bytes…", QKeySequence::Find, this, [this] {
         if (m_buffer->size() == 0) return;
 
@@ -546,6 +646,8 @@ void MainWindow::buildUi()
     m_writeAct = deviceMenu->addAction("&Write chip…");
     m_writeAct->setShortcut(QKeySequence("Ctrl+W"));
     m_writeAct->setEnabled(false);
+    deviceMenu->addSeparator();
+    deviceMenu->addAction("Serial &numbers…", this, &MainWindow::onSerialization);
 
     auto *helpMenu = menuBar()->addMenu("&Help");
     helpMenu->addAction("&About", this, [this] {
@@ -598,15 +700,33 @@ void MainWindow::buildUi()
             QMessageBox::information(this, "Save", "Buffer is empty.");
             return;
         }
-        const QString path = QFileDialog::getSaveFileName(this, "Save buffer");
+        QString selFilter;
+        const QString path = QFileDialog::getSaveFileName(
+            this, "Save buffer", QString(),
+            "Raw binary (*.bin);;Intel HEX (*.hex);;"
+            "Motorola S-record (*.s19 *.srec *.s28 *.s37)",
+            &selFilter);
         if (path.isEmpty()) return;
-        QFile f(path);
-        if (!f.open(QIODevice::WriteOnly)) {
-            QMessageBox::warning(this, "Save", f.errorString());
+        // A typed extension wins; otherwise fall back to the chosen filter.
+        FileFormat fmt = FileFormatIO::formatForExtension(path);
+        if (fmt == FileFormat::Binary) {
+            if (selFilter.startsWith("Intel")) fmt = FileFormat::IntelHex;
+            else if (selFilter.startsWith("Motorola")) fmt = FileFormat::Srec;
+        }
+        QString err;
+        if (!FileFormatIO::encode(path, fmt, m_buffer->data(), &err)) {
+            QMessageBox::warning(this, "Save", err);
             return;
         }
-        f.write(m_buffer->data());
         m_buffer->markClean();
+        statusBar()->showMessage(
+            QString("Saved %1 (%2 bytes, %3)")
+                .arg(QFileInfo(path).fileName())
+                .arg(m_buffer->size())
+                .arg(fmt == FileFormat::IntelHex ? "Intel HEX"
+                     : fmt == FileFormat::Srec   ? "S-record"
+                                                 : "binary"),
+            8000);
     });
 
     auto *central = new QWidget(this);
@@ -700,10 +820,27 @@ void MainWindow::loadBufferFromPath(const QString &path)
         QMessageBox::warning(this, "Open", f.errorString());
         return;
     }
-    m_buffer->setData(f.readAll());
+    // Auto-detect Intel HEX / S-record / raw binary. Cap addressing at the
+    // chip size when a chip is open, else a generous default.
+    const qsizetype cap = currentChipSize() > 0
+        ? static_cast<qsizetype>(currentChipSize()) : (16 << 20);
+    FileFormat fmt = FileFormat::Binary;
+    QString err;
+    const QByteArray blob =
+        FileFormatIO::decode(f.readAll(), cap, 0xFF, &fmt, &err);
+    if (!err.isEmpty()) {
+        QMessageBox::warning(this, "Open", err);
+        return;
+    }
+    m_buffer->setData(blob);
     statusBar()->showMessage(
-        QString("Loaded %1 (%2 bytes)")
-            .arg(QFileInfo(path).fileName()).arg(m_buffer->size()), 8000);
+        QString("Loaded %1 (%2 bytes, %3)")
+            .arg(QFileInfo(path).fileName())
+            .arg(m_buffer->size())
+            .arg(fmt == FileFormat::IntelHex ? "Intel HEX"
+                 : fmt == FileFormat::Srec   ? "S-record"
+                                             : "binary"),
+        8000);
 }
 
 void MainWindow::dragEnterEvent(QDragEnterEvent *e)
@@ -752,6 +889,234 @@ void MainWindow::onPreferences()
 {
     PreferencesDialog dlg(this);
     dlg.exec();
+}
+
+void MainWindow::onSerialization()
+{
+    SerializationDialog dlg(m_serial, this);
+    if (dlg.exec() != QDialog::Accepted) return;
+    m_serial = dlg.config();
+    m_serial.save();
+    updateSerialIndicator();
+    statusBar()->showMessage(
+        m_serial.enabled ? "Serial numbering enabled." : "Serial numbering disabled.",
+        5000);
+}
+
+void MainWindow::onOpenAtOffset()
+{
+    if (m_buffer->size() == 0) {
+        QMessageBox::information(this, "Open at offset",
+            "Load a buffer or read the chip first, so there's space to merge into.");
+        return;
+    }
+    const QString path = QFileDialog::getOpenFileName(this, "Open file to merge");
+    if (path.isEmpty()) return;
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly)) {
+        QMessageBox::warning(this, "Open at offset", f.errorString());
+        return;
+    }
+    const QByteArray raw = f.readAll();
+
+    const qsizetype bufLast = m_buffer->size() - 1;
+    QDialog dlg(this);
+    dlg.setWindowTitle("Open at offset");
+    auto *form = new QFormLayout(&dlg);
+    form->addRow(new QLabel(QString("Merging: %1 (%2 bytes)")
+                                .arg(QFileInfo(path).fileName())
+                                .arg(raw.size()), &dlg));
+    auto *dstOff = new QLineEdit(QString("0x%1").arg(m_hex->cursorOffset(), 0, 16).toUpper(), &dlg);
+    form->addRow("Destination offset:", dstOff);
+    auto *rebase = new QRadioButton("Rebase file to this offset", &dlg);
+    auto *absolute = new QRadioButton("Honor absolute addresses (+ offset)", &dlg);
+    rebase->setChecked(true);
+    form->addRow(rebase);
+    form->addRow(absolute);
+
+    auto parseOffset = [bufLast](const QString &t, qsizetype *out) {
+        const QString s = t.trimmed();
+        if (s.isEmpty()) return false;
+        bool ok = false;
+        const qsizetype v = s.startsWith("0x", Qt::CaseInsensitive)
+            ? s.mid(2).toLongLong(&ok, 16) : s.toLongLong(&ok, 10);
+        if (!ok || v < 0 || v > bufLast) return false;
+        *out = v;
+        return true;
+    };
+
+    auto *btns = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
+    btns->button(QDialogButtonBox::Ok)->setText("Merge");
+    form->addRow(btns);
+    connect(btns, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
+    connect(btns, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    if (dlg.exec() != QDialog::Accepted) return;
+
+    qsizetype off = 0;
+    if (!parseOffset(dstOff->text(), &off)) {
+        QMessageBox::warning(this, "Open at offset", "Invalid destination offset.");
+        return;
+    }
+
+    // Decode with addresses; cap large so the file's own base never truncates it
+    // (overlay clamps to the buffer at write time).
+    FileFormat fmt = FileFormat::Binary;
+    QString err;
+    QList<QPair<quint32, QByteArray>> segs;
+    if (!FileFormatIO::decodeWithAddresses(raw, 16 << 20, &fmt, &segs, &err)) {
+        QMessageBox::warning(this, "Open at offset", err);
+        return;
+    }
+
+    qsizetype written = 0, requested = 0;
+    if (rebase->isChecked()) {
+        QByteArray blob;
+        if (fmt == FileFormat::Binary) {
+            blob = raw;
+        } else if (!segs.isEmpty()) {
+            quint32 lo = segs.first().first, hi = 0;
+            for (const auto &s : segs) {
+                lo = qMin(lo, s.first);
+                hi = qMax(hi, s.first + quint32(s.second.size()));
+            }
+            blob = QByteArray(hi - lo, char(0xFF));
+            for (const auto &s : segs)
+                for (qsizetype i = 0; i < s.second.size(); ++i)
+                    blob[s.first - lo + i] = s.second.at(i);
+        }
+        requested = blob.size();
+        written = m_hex->overlayBytes(off, blob);
+    } else {  // honor absolute addresses
+        if (fmt == FileFormat::Binary) {
+            requested = raw.size();
+            written = m_hex->overlayBytes(off, raw);
+        } else {
+            for (const auto &s : segs) requested += s.second.size();
+            written = m_hex->overlaySegments(segs, off);
+        }
+    }
+
+    const QString fmtName = fmt == FileFormat::IntelHex ? "Intel HEX"
+                          : fmt == FileFormat::Srec     ? "S-record" : "binary";
+    QString msg = QString("Merged %1 of %2 %3 bytes at 0x%4")
+                      .arg(written).arg(requested).arg(fmtName).arg(off, 0, 16).toUpper();
+    if (written < requested)
+        msg += QString(" (%1 fell outside the buffer)").arg(requested - written);
+    statusBar()->showMessage(msg, 8000);
+}
+
+void MainWindow::onSplitBuffer()
+{
+    if (m_buffer->size() == 0) {
+        QMessageBox::information(this, "Split", "Buffer is empty.");
+        return;
+    }
+    const qsizetype bufLast = m_buffer->size() - 1;
+    QDialog dlg(this);
+    dlg.setWindowTitle("Split buffer to two files");
+    auto *form = new QFormLayout(&dlg);
+    auto *start = new QLineEdit("0x0", &dlg);
+    auto *end = new QLineEdit(QString("0x%1").arg(bufLast, 0, 16).toUpper(), &dlg);
+    auto *deint = new QRadioButton("De-interleave (A=even bytes, B=odd bytes)", &dlg);
+    auto *halves = new QRadioButton("Split in halves (A=low half, B=high half)", &dlg);
+    deint->setChecked(true);
+    form->addRow("Range start:", start);
+    form->addRow("Range end (inclusive):", end);
+    form->addRow(deint);
+    form->addRow(halves);
+    auto parseOffset = [bufLast](const QString &t, qsizetype *out) {
+        const QString s = t.trimmed();
+        if (s.isEmpty()) return false;
+        bool ok = false;
+        const qsizetype v = s.startsWith("0x", Qt::CaseInsensitive)
+            ? s.mid(2).toLongLong(&ok, 16) : s.toLongLong(&ok, 10);
+        if (!ok || v < 0 || v > bufLast) return false;
+        *out = v;
+        return true;
+    };
+    auto *btns = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
+    btns->button(QDialogButtonBox::Ok)->setText("Split…");
+    form->addRow(btns);
+    connect(btns, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
+    connect(btns, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    if (dlg.exec() != QDialog::Accepted) return;
+
+    qsizetype ss = 0, se = 0;
+    if (!parseOffset(start->text(), &ss) || !parseOffset(end->text(), &se) || se < ss) {
+        QMessageBox::warning(this, "Split", "Invalid range.");
+        return;
+    }
+    const QByteArray slice = m_buffer->data().mid(ss, se - ss + 1);
+    const QByteArray a = deint->isChecked() ? FileFormatIO::deinterleaveEven(slice)
+                                            : FileFormatIO::firstHalf(slice);
+    const QByteArray b = deint->isChecked() ? FileFormatIO::deinterleaveOdd(slice)
+                                            : FileFormatIO::secondHalf(slice);
+
+    const QString fileFilter = "Raw binary (*.bin);;Intel HEX (*.hex);;"
+                               "Motorola S-record (*.s19 *.srec)";
+    const QString pathA = QFileDialog::getSaveFileName(this, "Save part A (even / low half)",
+                                                       QString(), fileFilter);
+    if (pathA.isEmpty()) return;
+    const QString pathB = QFileDialog::getSaveFileName(this, "Save part B (odd / high half)",
+                                                       QString(), fileFilter);
+    if (pathB.isEmpty()) return;
+    QString err;
+    if (!FileFormatIO::encode(pathA, FileFormatIO::formatForExtension(pathA), a, &err)
+        || !FileFormatIO::encode(pathB, FileFormatIO::formatForExtension(pathB), b, &err)) {
+        QMessageBox::warning(this, "Split", err);
+        return;
+    }
+    statusBar()->showMessage(
+        QString("Split %1 bytes → %2 + %3 bytes").arg(slice.size()).arg(a.size()).arg(b.size()),
+        8000);
+}
+
+void MainWindow::onCombineFiles()
+{
+    QDialog dlg(this);
+    dlg.setWindowTitle("Combine two files");
+    auto *form = new QFormLayout(&dlg);
+    auto *interleave = new QRadioButton("Interleave (A=even bytes, B=odd bytes) → 16-bit", &dlg);
+    auto *concat = new QRadioButton("Concatenate (A then B)", &dlg);
+    interleave->setChecked(true);
+    form->addRow(new QLabel("Combine mode:", &dlg));
+    form->addRow(interleave);
+    form->addRow(concat);
+    auto *btns = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
+    btns->button(QDialogButtonBox::Ok)->setText("Choose files…");
+    form->addRow(btns);
+    connect(btns, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
+    connect(btns, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    if (dlg.exec() != QDialog::Accepted) return;
+
+    const QString pathA = QFileDialog::getOpenFileName(this, "File A (even / first)");
+    if (pathA.isEmpty()) return;
+    const QString pathB = QFileDialog::getOpenFileName(this, "File B (odd / second)");
+    if (pathB.isEmpty()) return;
+    QFile fa(pathA), fb(pathB);
+    if (!fa.open(QIODevice::ReadOnly) || !fb.open(QIODevice::ReadOnly)) {
+        QMessageBox::warning(this, "Combine", "Cannot open input files.");
+        return;
+    }
+    FileFormat fmt;
+    QString err;
+    const QByteArray a = FileFormatIO::decode(fa.readAll(), 16 << 20, 0xFF, &fmt, &err);
+    if (!err.isEmpty()) { QMessageBox::warning(this, "Combine", "File A: " + err); return; }
+    const QByteArray b = FileFormatIO::decode(fb.readAll(), 16 << 20, 0xFF, &fmt, &err);
+    if (!err.isEmpty()) { QMessageBox::warning(this, "Combine", "File B: " + err); return; }
+
+    const QByteArray result = interleave->isChecked()
+        ? FileFormatIO::interleave(a, b) : (a + b);
+
+    if (m_buffer->hasDirtyBytes()
+        && QMessageBox::question(this, "Combine",
+               "This replaces the current buffer (which has unsaved edits). Continue?")
+               != QMessageBox::Yes)
+        return;
+    m_buffer->setData(result);
+    statusBar()->showMessage(
+        QString("Combined %1 + %2 → %3 bytes into the buffer")
+            .arg(a.size()).arg(b.size()).arg(result.size()), 8000);
 }
 
 void MainWindow::onSelectChip()
@@ -1104,16 +1469,29 @@ void MainWindow::onWriteClicked()
                             m_chipVoltages.vccVerify)
                        .arg(m_chipVoltages.pulseDelayUs);
     }
+    QString serialLine;
+    if (m_serial.enabled) {
+        const QByteArray sn = m_serial.render();
+        const bool fits = m_serial.address + sn.size() <= m_buffer->size();
+        serialLine = fits
+            ? QString("<br><br>Serial number <b>0x%1</b> will be patched at offset "
+                      "0x%2 before writing.")
+                  .arg(QString::fromLatin1(sn.toHex().toUpper()))
+                  .arg(m_serial.address, 0, 16)
+            : QString("<br><br><i>⚠ Serial numbering is on, but a %1-byte serial "
+                      "doesn't fit at 0x%2 — it will NOT be written.</i>")
+                  .arg(sn.size()).arg(m_serial.address, 0, 16);
+    }
     box.setInformativeText(
         QString("This will program the %1 memory of <b>%2</b> with the "
                 "current %3-byte buffer. "
                 "Most EEPROM/flash chips also need to be erased first — use "
-                "Erase before Write if you're not overwriting a blank chip.%4"
+                "Erase before Write if you're not overwriting a blank chip.%4%5"
                 "<br><br><i>The pre-write safety check refuses if the chip's "
                 "first block reads as all 0xFF unless the buffer itself is "
                 "all 0xFF. Use Force to override.</i>")
             .arg(area == MemArea::Data ? "data" : "code")
-            .arg(chipDesc).arg(sz).arg(voltLine));
+            .arg(chipDesc).arg(sz).arg(voltLine).arg(serialLine));
     auto *force = new QCheckBox("Force — skip the pre-write blank check", &box);
     auto *verify = new QCheckBox("Auto-verify after write (recommended)", &box);
     verify->setChecked(true);
@@ -1142,8 +1520,15 @@ void MainWindow::onWriteClicked()
             m_programmer, &Programmer::requestCancel);
     m_progress->show();
     m_op = Op::Write;
-    m_programmer->writeMemory(currentArea(), m_buffer->data(),
-                              isForce, verify->isChecked());
+    // Patch the serial into a COPY so the model's bytes / undo / dirty state are
+    // untouched. Advance + log happen in onWriteFinished on success.
+    QByteArray toWrite = m_buffer->data();
+    m_serialPatchedThisWrite = false;
+    if (m_serial.enabled) {
+        m_pendingSerial = m_serial.current;
+        m_serialPatchedThisWrite = patchSerial(toWrite, m_serial);
+    }
+    m_programmer->writeMemory(currentArea(), toWrite, isForce, verify->isChecked());
 }
 
 void MainWindow::onWriteFinished(const WriteResult &result)
@@ -1156,6 +1541,22 @@ void MainWindow::onWriteFinished(const WriteResult &result)
     m_op = Op::None;
     if (result.ok) {
         m_panes[result.area].buffer->markClean();
+        // Production serialization: record the burned serial, then advance and
+        // persist immediately so a crash can never reuse a serial.
+        if (m_serialPatchedThisWrite) {
+            if (!m_serial.logPath.isEmpty()) {
+                QFile log(m_serial.logPath);
+                if (log.open(QIODevice::Append | QIODevice::Text))
+                    log.write(QString("%1\t%2\n")
+                                  .arg(m_pendingSerial)
+                                  .arg(QDateTime::currentDateTime().toString(Qt::ISODate))
+                                  .toUtf8());
+            }
+            m_serial.advance();
+            m_serial.save();
+            updateSerialIndicator();
+            m_serialPatchedThisWrite = false;
+        }
         QMessageBox::information(this, "Write complete",
             QString("Wrote %1 bytes%2.")
                 .arg(result.bytesWritten)

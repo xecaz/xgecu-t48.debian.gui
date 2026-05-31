@@ -6,6 +6,7 @@
 #include <QPointer>
 
 #include "core/Programmer.h"
+#include "core/SerializationConfig.h"
 
 class BufferModel;
 class ChipDatabase;
@@ -30,6 +31,10 @@ protected:
 private slots:
     void onSelectChip();
     void onPreferences();
+    void onOpenAtOffset();
+    void onSplitBuffer();
+    void onCombineFiles();
+    void onSerialization();
     void onDetect();
     void onDetected(const DeviceInfo &info);
     void onDetectionFailed(const QString &message);
@@ -57,6 +62,7 @@ private slots:
 private:
     void buildUi();
     void updateActions();
+    void updateSerialIndicator();
     void loadBufferFromPath(const QString &path);
 
     struct AreaPane {
@@ -109,4 +115,8 @@ private:
     bool m_deviceConnected = false;
     bool m_chipOpened = false;
     ChipVoltages m_chipVoltages;  // shown in the Write confirmation dialog
+    SerializationConfig m_serial;        // auto serial-number production mode
+    quint64 m_pendingSerial = 0;         // serial written this Write (for log/advance)
+    bool m_serialPatchedThisWrite = false;
+    QLabel *m_serialLabel = nullptr;     // status-bar indicator
 };
