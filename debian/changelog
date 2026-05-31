@@ -1,3 +1,22 @@
+xgecu-gui (0.6.0-1) unstable; urgency=medium
+
+  * Mass-production mode (Device → Mass production…): program a run of chips,
+    re-prompting "insert the next blank chip" between burns, with a target
+    count, an optional per-chip serial-number advance, and an auto-verify
+    toggle (a failed verify stops the run).
+  * Fix: a buffer/image loaded before the programmer is detected is no longer
+    wiped by the auto-rebind on Detect (buffers now clear only when a new chip
+    is selected).
+  * Serial-in-buffer preview: a Preview… button (Serial numbers / Mass
+    production dialogs) pops out a read-only hex dump with the serial bytes
+    highlighted at their offset.
+  * Chip selector category filter (ROM/FLASH, MCU, PLD, SRAM, NAND, eMMC,
+    VGA), composable with the search box.
+  * NAND / eMMC / VGA-EDID are now shown Windows-only (grayed): minipro can't
+    program them, so the catalog no longer lists them as supported.
+
+ -- Xecaz <xecaz@xecaz.com>  Sun, 31 May 2026 23:30:00 +0200
+
 xgecu-gui (0.5.1-1) unstable; urgency=medium
 
   * Reorganize the menus into a logical workflow order: File = Open / Open at

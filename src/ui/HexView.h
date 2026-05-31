@@ -19,6 +19,11 @@ public:
     void setModel(BufferModel *model);
     QUndoStack *undoStack() { return &m_undo; }
 
+    // Read-only: blocks byte edits + undo/redo (navigation, selection and
+    // copy-address still work). Used by the preview dialog.
+    void setReadOnly(bool ro) { m_readOnly = ro; }
+    bool isReadOnly() const { return m_readOnly; }
+
     int bytesPerRow() const { return m_bytesPerRow; }
     void setBytesPerRow(int n);
 
@@ -100,4 +105,5 @@ private:
     Column m_cursorColumn = Column::Hex;
     bool m_nibbleHi = true;   // true = next typed hex digit is HIGH nibble
     bool m_mouseDown = false;
+    bool m_readOnly = false;
 };

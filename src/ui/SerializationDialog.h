@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include <QByteArray>
 #include <QDialog>
 
 #include "core/SerializationConfig.h"
@@ -16,8 +17,9 @@ class QSpinBox;
 class SerializationDialog : public QDialog {
     Q_OBJECT
 public:
-    explicit SerializationDialog(const SerializationConfig &cfg,
-                                 QWidget *parent = nullptr);
+    // `buffer` is the current memory image, used by the live Preview button.
+    SerializationDialog(const SerializationConfig &cfg, const QByteArray &buffer,
+                        QWidget *parent = nullptr);
     SerializationConfig config() const;
 
 private:
@@ -30,4 +32,5 @@ private:
     QLabel *m_currentLabel = nullptr;
     QLineEdit *m_logPath = nullptr;
     quint64 m_current = 0;  // tracked separately; Reset sets it to start
+    QByteArray m_buffer;    // current image, for the Preview button
 };

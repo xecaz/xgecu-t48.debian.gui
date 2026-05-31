@@ -74,7 +74,14 @@ bool ChipDatabase::load(const QString &path, QString *error)
             e.packageDetails = hexToU32(o.value("package_details"));
             e.adapter = o.value("adapter").toInt();
             e.icsp = o.value("icsp").toInt();
-            ++m_supportedCount;
+            // minipro has no protocol for NAND (6) / eMMC (7) / VGA-EDID (8) —
+            // it rejects them at runtime. Present them as Windows-only (grayed)
+            // so the catalog doesn't over-promise; keep `type` for the category
+            // filter.
+            if (e.type >= 6 && e.type <= 8)
+                e.supported = false;
+            if (e.supported)
+                ++m_supportedCount;
         }
         const int idx = m_chips.size();
         m_chips.push_back(std::move(e));

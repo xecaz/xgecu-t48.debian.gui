@@ -35,6 +35,7 @@ private slots:
     void onSplitBuffer();
     void onCombineFiles();
     void onSerialization();
+    void onMassProduction();
     void onDetect();
     void onDetected(const DeviceInfo &info);
     void onDetectionFailed(const QString &message);
@@ -63,6 +64,9 @@ private:
     void buildUi();
     void updateActions();
     void updateSerialIndicator();
+    // Kick off a chip write (progress dialog + serial-patched copy). Shared by
+    // the normal Write action and the mass-production loop.
+    void startWriteOp(bool force, bool verify, bool serialize);
     void loadBufferFromPath(const QString &path);
 
     struct AreaPane {
@@ -119,4 +123,11 @@ private:
     quint64 m_pendingSerial = 0;         // serial written this Write (for log/advance)
     bool m_serialPatchedThisWrite = false;
     QLabel *m_serialLabel = nullptr;     // status-bar indicator
+    // Mass-production run state.
+    bool m_massActive = false;
+    int m_massTarget = 0;                // 0 = until stopped
+    int m_massCount = 0;
+    bool m_massForce = false;
+    bool m_massVerify = true;
+    bool m_massSerialize = false;
 };

@@ -10,11 +10,11 @@ License: **GPL-3.0-or-later** (inherited from linking minipro).
 
 ## Status
 
-Current release: **v0.5.0**. Verified on a real T48 against a Microchip-fab AT27C256 (UV-EPROM) and an ATmega328P (incl. a live fuse-write round-trip).
+Current release: **v0.6.0**. Verified on a real T48 against a Microchip-fab AT27C256 (UV-EPROM) and an ATmega328P (incl. a live fuse-write round-trip).
 
 **Device operations**
 - ✅ Programmer auto-detect (T48 / T56 / TL866II+)
-- ✅ Chip selection: ~37k entries from the Windows DB, ~32k of which minipro can program — the rest are shown grayed out with a "Windows-only" tag
+- ✅ Chip selection: ~37k entries from the Windows DB, **filterable by category** (ROM/MCU/PLD/SRAM/NAND/eMMC/VGA); chips minipro can't program (incl. NAND/eMMC/VGA-EDID) are shown grayed out with a "Windows-only" tag
 - ✅ **Programmer-aware ZIF placement preview** — socket size + chip orientation follow the detected model (T48 48-pin top/notch-up, T56 56-pin, TL866II+ 40-pin bottom)
 - ✅ **Read**, **Verify**, **Blank check**, **Detect chip ID** (with reverse-lookup of mismatches)
 - ✅ **Erase** (gated on `can_erase`; pre-erase blank-probe to refuse empty sockets)
@@ -27,17 +27,17 @@ Current release: **v0.5.0**. Verified on a real T48 against a Microchip-fab AT27
 - ✅ **Intel HEX / Motorola S-record / raw binary** load + save (auto-detected on open)
 - ✅ **Open at offset** — merge files into a larger buffer (rebase or honor absolute addresses)
 - ✅ **Split / Combine** — de-interleave to two files or interleave/concatenate back (8/16-bit EPROM sets)
-- ✅ **Auto serial-number production mode** — incrementing/date/random serial patched per Write, advanced + logged
+- ✅ **Auto serial-number production mode** — incrementing/date/random serial patched per Write, advanced + logged, with a **hex preview** showing the serial highlighted in the buffer
 
-**UI**
+**Production & UI**
+- ✅ **Mass-production mode** — program a run of chips, re-prompting between burns, with a target count, optional per-chip serial advance, and an auto-verify toggle (a failed verify stops the run)
 - ✅ **Preferences**: Light / Dark / Hacker / Amber themes + independent UI & hex-editor font sizes (persisted)
 - ✅ `.deb` packaging (udev rules, `.desktop`, icon)
 
-Not yet:
-- Conveyor-belt / mass-production loop (auto-prompt for the next chip) — next up
+Not yet (need those chip types in hand to validate):
 - Per-bit fuse decode (named CKDIV8 / SPIEN / … checkboxes)
-- ICSP wiring, per-chip voltage / SPI-clock override, Logic IC test, JEDEC PLD programming, SRAM test (all minipro-capable, just unwired)
-- NAND / eMMC / VGA-EDID — blocked upstream in minipro (no protocol code)
+- Logic IC test, SRAM test, JEDEC PLD programming, ICSP + per-chip voltage / SPI-clock override (all minipro-capable, just unwired)
+- NAND / eMMC / VGA-EDID *programming* — blocked upstream in minipro (no protocol code)
 
 ## Build (Debian 13)
 

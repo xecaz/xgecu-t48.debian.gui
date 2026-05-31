@@ -17,6 +17,7 @@ A guided tour of the GUI. Assumes the app is installed (`.deb` or `cmake --insta
 - [Writing a chip](#writing-a-chip)
 - [Fuses & lock bits](#fuses--lock-bits)
 - [Serial-number production mode](#serial-number-production-mode)
+- [Mass-production mode](#mass-production-mode)
 - [Code vs Data (EEPROM) tabs](#code-vs-data-eeprom-tabs)
 - [Preferences: themes & fonts](#preferences-themes--fonts)
 - [Troubleshooting](#troubleshooting)
@@ -90,7 +91,7 @@ Key shortcuts:
    - On the **TL866II+**: bottom-justified near the lever, notch DOWN, pin 1 bottom-right.
    - On the **T56**: top-justified but notch DOWN, pin 1 bottom-right.
    - In every case, the **pin-1 dot and notch on the diagram** show the exact orientation — match them.
-3. Click **Device → Select chip…** (Ctrl+L). The dialog shows ~32,000 supported chips plus ~5,000 grayed-out Windows-only entries (those you'd need Xgpro for). Use the search box. Pick the right manufacturer — many parts have signature differences between e.g. Atmel and Microchip-rebranded fabs.
+3. Click **Device → Select chip…** (Ctrl+L). Use the search box and/or the **Category** dropdown (ROM/FLASH, MCU, PLD, SRAM, NAND, eMMC, VGA) to narrow the list; grayed-out rows are Windows-only (you'd need Xgpro). Pick the right manufacturer — many parts have signature differences between e.g. Atmel and Microchip-rebranded fabs. (NAND/eMMC/VGA show grayed-out: the underlying minipro library can't program them.)
 4. Click **Device → Read chip…** (Ctrl+R). A progress dialog appears with a Cancel button (block-boundary cooperative). When it finishes, the hex view fills with the chip's contents.
 5. Status bar reports `Read <N> bytes from code memory`.
 
@@ -194,6 +195,15 @@ For small production runs, **Device → Serial numbers…** patches a unique ser
 - The serial is patched into a *copy* of the buffer at write time — your on-screen buffer, undo history and dirty markers are never touched.
 - After each **successful** write the value auto-advances and is saved immediately (so a crash can't reuse a serial); if you set a **log file**, each burned serial is appended with a timestamp.
 - A `● SN: next …` indicator in the status bar shows it's armed. The Write dialog shows the exact serial about to be written (and warns if it wouldn't fit).
+- **Preview…** in the dialog pops out a read-only hex dump of the current buffer with the serial bytes **highlighted** at their offset, so you can see exactly how it'll land before committing.
+
+## Mass-production mode
+
+For burning a run of chips, **Device → Mass production…**:
+
+- Set **how many** to program (0 = keep going until you stop), whether to **advance the serial number on each chip** (enabled when serial numbering is configured), and whether to **auto-verify each chip** (on by default). **Preview…** shows the next image as above.
+- Click **Start**, confirm, and program the first chip. After each successful burn the app prompts **"Insert the next blank chip → [Program next] [Stop]"** — swap the chip and continue. The status bar tracks the count.
+- With serial-advance on, each chip gets the next serial (and the log advances); with it off, every chip gets the identical image. With auto-verify on, a chip that fails read-back **stops the run** and reports the mismatch; a write failure stops it too.
 
 ---
 

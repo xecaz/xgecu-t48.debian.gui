@@ -574,8 +574,8 @@ void HexView::keyPressEvent(QKeyEvent *e)
     const qsizetype bytes = m_model->size();
     const int visibleRows = std::max(1, viewport()->height() / rowHeight());
 
-    if (e->matches(QKeySequence::Undo)) { m_undo.undo(); viewport()->update(); return; }
-    if (e->matches(QKeySequence::Redo)) { m_undo.redo(); viewport()->update(); return; }
+    if (!m_readOnly && e->matches(QKeySequence::Undo)) { m_undo.undo(); viewport()->update(); return; }
+    if (!m_readOnly && e->matches(QKeySequence::Redo)) { m_undo.redo(); viewport()->update(); return; }
 
     // Ctrl+Shift+C: copy the current cursor address to the clipboard.
     if (e->key() == Qt::Key_C
@@ -632,7 +632,7 @@ void HexView::keyPressEvent(QKeyEvent *e)
         return;
     }
 
-    const QString t = e->text();
+    const QString t = m_readOnly ? QString() : e->text();
     if (m_cursorColumn == Column::Hex) {
         if (t.length() == 1) {
             const QChar c = t.at(0);

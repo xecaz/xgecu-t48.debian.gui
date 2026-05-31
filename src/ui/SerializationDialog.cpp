@@ -12,6 +12,8 @@
 #include <QPushButton>
 #include <QSpinBox>
 
+#include "HexPreviewDialog.h"
+
 namespace {
 quint64 parseU64(const QString &t)
 {
@@ -25,8 +27,9 @@ quint64 parseU64(const QString &t)
 }  // namespace
 
 SerializationDialog::SerializationDialog(const SerializationConfig &cfg,
+                                         const QByteArray &buffer,
                                          QWidget *parent)
-    : QDialog(parent), m_current(cfg.current)
+    : QDialog(parent), m_current(cfg.current), m_buffer(buffer)
 {
     setWindowTitle("Serial-number production");
 
@@ -74,8 +77,29 @@ SerializationDialog::SerializationDialog(const SerializationConfig &cfg,
     form->addRow("Log file (optional):", logRow);
 
     auto *btns = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
+    auto *previewBtn = btns->addButton("Preview…", QDialogButtonBox::ActionRole);
     form->addRow(btns);
 
+    connect(previewBtn, &QPushButton::clicked, this, [this] {
+        if (m_buffer.isEmpty()) {
+            HexPreviewDialog(QByteArray(), 0, 0,
+                "No buffer to preview — read a chip or open a file first.", this)
+                .exec();
+            return;
+        }
+        SerializationConfig c = config();
+        c.enabled = true;  // force the patch for preview regardless of the checkbox
+        const QByteArray sn = c.render();
+        QByteArray copy = m_buffer;
+        const bool ok = patchSerial(copy, c);
+        const QString cap = ok
+            ? QString("Serial 0x%1 (%2 bytes) highlighted at offset 0x%3.")
+                  .arg(QString::fromLatin1(sn.toHex().toUpper()))
+                  .arg(sn.size()).arg(c.address, 0, 16)
+            : QString("⚠ A %1-byte serial does not fit at offset 0x%2.")
+                  .arg(sn.size()).arg(c.address, 0, 16);
+        HexPreviewDialog(copy, ok ? c.address : 0, ok ? sn.size() : 0, cap, this).exec();
+    });
     connect(resetBtn, &QPushButton::clicked, this, [this] {
         m_current = parseU64(m_start->text());
         m_currentLabel->setText(QString::number(m_current));

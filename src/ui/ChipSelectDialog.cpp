@@ -2,6 +2,7 @@
 #include "ChipSelectDialog.h"
 
 #include <QCheckBox>
+#include <QComboBox>
 #include <QDialogButtonBox>
 #include <QHeaderView>
 #include <QLabel>
@@ -21,6 +22,7 @@ class ChipFilterProxy : public QSortFilterProxyModel {
 public:
     using QSortFilterProxyModel::QSortFilterProxyModel;
     void setShowUnsupported(bool v) { m_showUnsupported = v; invalidateFilter(); }
+    void setCategory(int type) { m_category = type; invalidateFilter(); }
 
 protected:
     bool filterAcceptsRow(int sourceRow, const QModelIndex &parent) const override
@@ -39,6 +41,8 @@ protected:
             return false;
         if (!m_showUnsupported && !entry->supported)
             return false;
+        if (m_category && entry->type != m_category)
+            return false;
         const QRegularExpression &re = filterRegularExpression();
         if (re.pattern().isEmpty())
             return true;
@@ -49,6 +53,7 @@ protected:
 
 private:
     bool m_showUnsupported = true;
+    int m_category = 0;  // 0 = all; else minipro chip_type
 };
 }  // namespace
 
@@ -67,6 +72,16 @@ ChipSelectDialog::ChipSelectDialog(ChipDatabase *db, QWidget *parent)
     m_search = new QLineEdit(this);
     m_search->setPlaceholderText("name, manufacturer, or package…");
     searchRow->addWidget(m_search, 1);
+    auto *category = new QComboBox(this);
+    category->addItem("All categories", 0);
+    category->addItem("ROM / FLASH / NVRAM", 1);
+    category->addItem("MCU / MPU", 2);
+    category->addItem("PLD / GAL / CPLD", 3);
+    category->addItem("SRAM", 4);
+    category->addItem("NAND", 6);
+    category->addItem("eMMC / eMCP", 7);
+    category->addItem("VGA / HDMI", 8);
+    searchRow->addWidget(category);
     m_showUnsupported = new QCheckBox("Show Windows-only (unsupported here)", this);
     m_showUnsupported->setChecked(true);
     searchRow->addWidget(m_showUnsupported);
@@ -108,6 +123,11 @@ ChipSelectDialog::ChipSelectDialog(ChipDatabase *db, QWidget *parent)
     connect(m_showUnsupported, &QCheckBox::toggled, this,
             [this](bool v) {
                 static_cast<ChipFilterProxy *>(m_proxy)->setShowUnsupported(v);
+            });
+    connect(category, &QComboBox::currentIndexChanged, this,
+            [this, category] {
+                static_cast<ChipFilterProxy *>(m_proxy)->setCategory(
+                    category->currentData().toInt());
             });
     connect(m_tree->selectionModel(), &QItemSelectionModel::currentChanged,
             this, &ChipSelectDialog::onCurrentChanged);

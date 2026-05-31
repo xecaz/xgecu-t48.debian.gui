@@ -39,6 +39,7 @@
 #include "ChipSelectDialog.h"
 #include "FuseEditorWidget.h"
 #include "HexView.h"
+#include "MassProductionDialog.h"
 #include "PreferencesDialog.h"
 #include "SerializationDialog.h"
 #include "ZifSocketView.h"
@@ -675,6 +676,7 @@ void MainWindow::buildUi()
     m_writeAct->setEnabled(false);
     deviceMenu->addSeparator();
     deviceMenu->addAction("Serial &numbers…", this, &MainWindow::onSerialization);
+    deviceMenu->addAction("&Mass production…", this, &MainWindow::onMassProduction);
 
     auto *helpMenu = menuBar()->addMenu("&Help");
     helpMenu->addAction("&About", this, [this] {
@@ -921,7 +923,7 @@ void MainWindow::onPreferences()
 
 void MainWindow::onSerialization()
 {
-    SerializationDialog dlg(m_serial, this);
+    SerializationDialog dlg(m_serial, m_buffer ? m_buffer->data() : QByteArray(), this);
     if (dlg.exec() != QDialog::Accepted) return;
     m_serial = dlg.config();
     m_serial.save();
@@ -1155,6 +1157,12 @@ void MainWindow::onSelectChip()
     m_zif->setChip(m_currentChip);
     if (!m_currentChip) return;
 
+    // Picking a chip is the "new chip" event — the old buffers (for whatever was
+    // selected before) are now stale, so clear them here. Binding the chip later
+    // (incl. the auto-rebind after Detect) preserves whatever's loaded.
+    for (MemArea a : { MemArea::Code, MemArea::Data })
+        m_panes[a].buffer->clear();
+
     m_chipLabel->setText(QString("Chip: %1 / %2 @%3 (%4 pins, %5)")
                              .arg(m_currentChip->manufacturer,
                                   m_currentChip->name,
@@ -1227,9 +1235,8 @@ void MainWindow::onChipOpened(const QString &name, quint32 codeSize,
     m_tabs->setTabVisible(dataTabIdx, dataSize > 0);
     if (dataSize == 0 && m_tabs->currentIndex() == dataTabIdx)
         m_tabs->setCurrentIndex(m_panes[MemArea::Code].tabIndex);
-    // Reset both buffers — old chip's contents are no longer relevant.
-    for (MemArea a : { MemArea::Code, MemArea::Data })
-        m_panes[a].buffer->clear();
+    // NB: buffers are cleared in onSelectChip (when the user picks a chip), not
+    // here — so a pre-loaded image survives the auto-rebind after Detect.
     statusBar()->showMessage(
         QString("Chip bound: %1 — code=%2 bytes, data=%3 bytes%4")
             .arg(name).arg(codeSize).arg(dataSize)
@@ -1536,10 +1543,14 @@ void MainWindow::onWriteClicked()
         return;
     delete force;  // we used buttons instead
 
+    m_massActive = false;  // a manual Write is a single shot, not a run
+    startWriteOp(isForce, verify->isChecked(), /*serialize=*/true);
+}
+
+void MainWindow::startWriteOp(bool force, bool verify, bool serialize)
+{
     if (m_progress) { m_progress->reset(); m_progress->deleteLater(); }
-    m_progress = new QProgressDialog(
-        verify->isChecked() ? "Writing chip…" : "Writing chip…",
-        "Cancel", 0, 100, this);
+    m_progress = new QProgressDialog("Writing chip…", "Cancel", 0, 100, this);
     m_progress->setWindowModality(Qt::WindowModal);
     m_progress->setMinimumDuration(0);
     m_progress->setAutoClose(false);
@@ -1552,11 +1563,56 @@ void MainWindow::onWriteClicked()
     // untouched. Advance + log happen in onWriteFinished on success.
     QByteArray toWrite = m_buffer->data();
     m_serialPatchedThisWrite = false;
-    if (m_serial.enabled) {
+    if (serialize && m_serial.enabled) {
         m_pendingSerial = m_serial.current;
         m_serialPatchedThisWrite = patchSerial(toWrite, m_serial);
     }
-    m_programmer->writeMemory(currentArea(), toWrite, isForce, verify->isChecked());
+    m_programmer->writeMemory(currentArea(), toWrite, force, verify);
+}
+
+void MainWindow::onMassProduction()
+{
+    if (!m_chipOpened) {
+        QMessageBox::information(this, "Mass production", "Select and open a chip first.");
+        return;
+    }
+    const quint32 sz = currentChipSize();
+    if (m_buffer->size() == 0 || static_cast<quint32>(m_buffer->size()) != sz) {
+        QMessageBox::information(this, "Mass production",
+            "Load a buffer that exactly matches the chip size first.");
+        return;
+    }
+    MassProductionDialog dlg(m_serial, m_buffer->data(), this);
+    if (dlg.exec() != QDialog::Accepted) return;
+
+    m_massTarget = dlg.chipCount();
+    m_massSerialize = dlg.advanceSerial();
+    m_massForce = false;
+    m_massVerify = dlg.verifyWrite();
+
+    QMessageBox box(this);
+    box.setIcon(QMessageBox::Warning);
+    box.setWindowTitle("Start mass production?");
+    box.setText(QString("<b>Program %1 with the current buffer, repeatedly?</b>")
+                    .arg(m_massTarget > 0 ? QString("%1 chips").arg(m_massTarget)
+                                          : QString("chips until you stop")));
+    box.setInformativeText(
+        QString("Auto-verify is %1.%2<br><br>Insert the first blank chip, then "
+                "click Start. You'll be prompted to swap chips between burns.")
+            .arg(m_massVerify ? "on" : "off")
+            .arg(m_massSerialize
+                     ? "<br><br>Each chip gets the <b>next serial number</b>."
+                     : "<br><br>Every chip gets the <b>same</b> image."));
+    auto *startBtn = box.addButton("Start", QMessageBox::AcceptRole);
+    box.addButton(QMessageBox::Cancel);
+    box.setDefaultButton(QMessageBox::Cancel);
+    box.exec();
+    if (box.clickedButton() != static_cast<QAbstractButton *>(startBtn))
+        return;
+
+    m_massActive = true;
+    m_massCount = 0;
+    startWriteOp(m_massForce, m_massVerify, m_massSerialize);
 }
 
 void MainWindow::onWriteFinished(const WriteResult &result)
@@ -1567,10 +1623,10 @@ void MainWindow::onWriteFinished(const WriteResult &result)
         m_progress = nullptr;
     }
     m_op = Op::None;
+
+    // Serial advance/log (applies to both single and mass writes that patched).
     if (result.ok) {
         m_panes[result.area].buffer->markClean();
-        // Production serialization: record the burned serial, then advance and
-        // persist immediately so a crash can never reuse a serial.
         if (m_serialPatchedThisWrite) {
             if (!m_serial.logPath.isEmpty()) {
                 QFile log(m_serial.logPath);
@@ -1585,6 +1641,53 @@ void MainWindow::onWriteFinished(const WriteResult &result)
             updateSerialIndicator();
             m_serialPatchedThisWrite = false;
         }
+    }
+
+    // Mass-production loop: prompt for the next chip until target or Stop.
+    if (m_massActive) {
+        if (!result.ok) {
+            m_massActive = false;
+            QMessageBox::warning(this, "Mass production stopped",
+                QString("Write failed after %1 chip(s):\n%2")
+                    .arg(m_massCount)
+                    .arg(result.errorMessage.isEmpty() ? "Unknown error"
+                                                        : result.errorMessage));
+            updateActions();
+            return;
+        }
+        ++m_massCount;
+        if (m_massTarget > 0 && m_massCount >= m_massTarget) {
+            m_massActive = false;
+            QMessageBox::information(this, "Mass production complete",
+                QString("Programmed %1 chips.").arg(m_massCount));
+            statusBar()->showMessage(
+                QString("Mass production done — %1 chips.").arg(m_massCount), 15000);
+            updateActions();
+            return;
+        }
+        QMessageBox box(this);
+        box.setWindowTitle("Mass production");
+        box.setText(QString("<b>Programmed %1%2 chip(s).</b>")
+            .arg(m_massCount)
+            .arg(m_massTarget > 0 ? QString(" of %1").arg(m_massTarget) : QString()));
+        box.setInformativeText("Insert the next blank chip, then Program next.");
+        auto *nextBtn = box.addButton("Program next", QMessageBox::AcceptRole);
+        box.addButton("Stop", QMessageBox::RejectRole);
+        box.setDefaultButton(nextBtn);
+        box.exec();
+        if (box.clickedButton() == static_cast<QAbstractButton *>(nextBtn)) {
+            startWriteOp(m_massForce, m_massVerify, m_massSerialize);
+            return;  // next burn in flight
+        }
+        m_massActive = false;
+        statusBar()->showMessage(
+            QString("Mass production stopped — %1 chips.").arg(m_massCount), 15000);
+        updateActions();
+        return;
+    }
+
+    // Single write completion.
+    if (result.ok) {
         QMessageBox::information(this, "Write complete",
             QString("Wrote %1 bytes%2.")
                 .arg(result.bytesWritten)

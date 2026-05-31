@@ -2,7 +2,7 @@
 
 A Qt6 / C++ Debian GUI for the XGecu **T48 / T56 / TL866II+** universal device programmers, built on top of the open-source [minipro](https://gitlab.com/DavidGriffith/minipro) library.
 
-Released tag: **`v0.3.0`**. Verified end-to-end against a real T48 + Microchip-fab AT27C256 (UV-EPROM): read → save → load → verify → write → auto-verify round-trip works, and against an ATmega328P (fuse read + a live CKDIV8 write round-trip). v0.2.0 added the fuse/config editor + HexView copy-address; v0.3.0 added the Preferences dialog (themes + font sizes).
+Released tag: **`v0.6.0`**. Verified end-to-end against a real T48 + Microchip-fab AT27C256 (UV-EPROM): read → save → load → verify → write → auto-verify round-trip works, and against an ATmega328P (fuse read + a live CKDIV8 write round-trip). Feature history: v0.2.0 fuse/config editor + copy-address; v0.3.0 Preferences (themes/fonts); v0.4.0 programmer-aware ZIF + write-dialog voltages; v0.5.0 HEX/S-record I/O + offset-merge + move + split/combine + serial numbers; v0.5.1 menu reorg; v0.6.0 mass-production mode + serial preview + chip-category filter + NAND/eMMC/VGA Windows-only.
 
 License: **GPL-3.0-or-later** (forced by static linkage against minipro). Add `// SPDX-License-Identifier: GPL-3.0-or-later` to every new source file.
 
@@ -79,7 +79,7 @@ Each supported entry carries the minipro fields needed for runtime + ZIF renderi
 
 ## Chip category coverage
 
-minipro tags each chip with a numeric `chip_type` (the `type=` attribute in `infoic.xml`). Our pipeline already carries it **end-to-end** — `merge_chip_lists.py` emits `"type"`, and `ChipDatabase` loads it into `ChipEntry.type` (`src/core/ChipDatabase.h`) — so grouping/filtering by category in the UI is purely a `ChipSelectDialog` change (no re-merge needed). Mapping to the Windows Xgpro selector categories:
+minipro tags each chip with a numeric `chip_type` (the `type=` attribute in `infoic.xml`). Our pipeline carries it **end-to-end** — `merge_chip_lists.py` emits `"type"`, `ChipDatabase` loads it into `ChipEntry.type`, and `ChipSelectDialog` has a **category filter** (`ChipFilterProxy` gates on `entry->type`). Mapping to the Windows Xgpro selector categories:
 
 | Xgpro category | `type` | minipro can do | wired in our GUI |
 |---|---|---|---|
@@ -94,7 +94,7 @@ minipro tags each chip with a numeric `chip_type` (the `type=` attribute in `inf
 
 **Known limitations:**
 - **NAND / eMMC / VGA are a minipro limitation, not just missing UI.** minipro has no protocol code for them and rejects them outright (`main.c` ≈ line 3353, "This chip is not supported yet."). Supporting them would require **upstreaming to minipro**, not GUI work. The T48/T56 hardware *can* do them under Xgpro on Windows.
-- **Over-promise to fix:** because those parts exist in `infoic.xml`, the merge currently flags all ~7,300 of them `supported: true`, so they appear selectable and would only error at read/write time. Candidate fix: treat `type ∈ {6,7,8}` as Windows-only (grayed) in the merge or in `ChipDatabase` load. Deliberately left as-is for now.
+- **Over-promise fixed (v0.6.0):** `ChipDatabase::load` forces `supported=false` for `type ∈ {6,7,8}` (NAND/eMMC/VGA) while keeping their `type` for the category filter, so they show grayed-out instead of falsely selectable. Locked in by `test_chip_database::nandEmmcVgaAreWindowsOnly`.
 
 ## Code / Data tabs
 
@@ -163,7 +163,11 @@ The `Theme` struct (`Theme.h`) holds the `QPalette` **plus accent colors** for t
 - **Move range…** (Edit menu): `HexView::moveRange` — a `BatchWriteCommand` that writes src→dst then fills the vacated source (minus dst overlap) with a chosen byte; overlap-safe (payload snapshotted up front).
 - **Split / Combine** (Edit submenu): split the buffer (even/odd or halves) to two files; combine two files (interleave or concatenate) back into the buffer.
 
-**Auto serial-number production mode** (`SerializationConfig` + `SerializationDialog`, Device → "Serial numbers…"): a serial (`AsciiDec`/`AsciiHex`/`BinLE`/`BinBE`/`Bcd`, configurable address/width/start/step) is patched into a **copy** of the buffer right before each Write — `Programmer::writeMemory` takes the bytes by value, so `BufferModel` (undo/dirty/visible bytes) is never touched. On a successful write, `onWriteFinished` logs `<serial>\t<ISO-time>` (if a log path is set), `advance()`s, and `save()`s immediately (so a crash never reuses a serial). `patchSerial()` is a free function (unit-tested). Shown in the Write confirmation dialog + a status-bar indicator. Persisted under QSettings `serialization/`.
+**Auto serial-number production mode** (`SerializationConfig` + `SerializationDialog`, Device → "Serial numbers…"): a serial (`AsciiDec`/`AsciiHex`/`BinLE`/`BinBE`/`Bcd`, configurable address/width/start/step) is patched into a **copy** of the buffer right before each Write — `Programmer::writeMemory` takes the bytes by value, so `BufferModel` (undo/dirty/visible bytes) is never touched. On a successful write, `onWriteFinished` logs `<serial>\t<ISO-time>` (if a log path is set), `advance()`s, and `save()`s immediately (so a crash never reuses a serial). `patchSerial()` is a free function (unit-tested). Shown in the Write confirmation dialog + a status-bar indicator. Persisted under QSettings `serialization/`. A **Preview…** button (in `SerializationDialog` and `MassProductionDialog`) opens `HexPreviewDialog` — a read-only `HexView` (`setReadOnly`) over a copy of the buffer with the serial `selectRange`-highlighted at its offset.
+
+**Mass-production mode** (`MassProductionDialog`, Device → "Mass production…"): programs a run of chips, re-prompting "insert the next blank chip → [Program next] [Stop]" between burns, with a target count (0 = until stopped), an optional per-chip serial advance, and an **auto-verify toggle**. Built on a shared `MainWindow::startWriteOp(force, verify, serialize)` helper (extracted from `onWriteClicked`); the loop lives in `onWriteFinished` gated on `m_massActive` (advance/log already happen there). A failed write **or a failed auto-verify** (`WriteResult.ok` is false when `autoVerify && verifyMismatches`) stops the run. The normal Write action sets `m_massActive=false` so it stays a single shot.
+
+**Buffer lifetime:** the per-area buffers are cleared in `onSelectChip` (the explicit "user picked a new chip" event), **not** in `onChipOpened`. So an image loaded before the programmer is connected survives the auto-rebind that `onDetected` triggers (it re-`openChip`s the already-selected chip) — picking a *different* chip still clears.
 
 ## Programming voltages
 
@@ -202,23 +206,23 @@ If the user has an original EEPROM in the socket without a backup, the rule is: 
 - ✅ Generic fuse / config + lock-bit editor (`FuseEditorWidget`), mask-aware, read/write/verify, separate lock write with warnings.
 - ✅ HexView copy-address (right-click / Ctrl+Shift+C) in the `0x…` form the Go-to / Fill / Copy dialogs accept.
 - ✅ Preferences dialog: Light/Dark/Hacker/Amber themes + independent UI & hex font sizes, live-applied and persisted (`ThemeManager`).
-- ✅ Intel HEX / S-record load+save; Open-at-offset merge; Move range; Split/Combine; auto serial-number production mode (see `## Buffer / file features`).
+- ✅ Intel HEX / S-record load+save; Open-at-offset merge; Move range; Split/Combine; auto serial-number production mode + serial preview (see `## Buffer / file features`).
+- ✅ Mass-production mode (looped Write with insert-next prompt + per-chip serial advance).
+- ✅ Chip-selector category filter; NAND/eMMC/VGA shown Windows-only (minipro can't program them).
 - ✅ `.deb` packaging (debian/ tree + .desktop + SVG icon + udev rules); `dpkg-buildpackage` fixed to `cmake+ninja`.
 - ✅ Live-hardware test harness gated by `XGECU_LIVE_TESTS=1`.
 - ✅ ATmega328P verified on real silicon: detect, code/data round-trip, **and fuse read** all green in the live harness.
 
 ## Not yet
 
-- **Conveyor-belt / mass-production mode** (next up). A "program multiple chips" tickbox that, after each successful Write, prompts "insert the next blank chip" and loops the Write — auto-advancing the serial each round when serialization is on — with a programmed-count display. Pairs directly with the serial-number mode; small to add now that serialization exists.
 - **Per-bit decode (CKDIV8 / SPIEN / BODLEVEL / BOOTRST …).** The editor is currently generic hex-per-fuse. Named-bit checkboxes would be friendlier but the bit-name tables are NOT in minipro — they'd be a UI-side lookup we'd maintain (gray area vs the "no custom chip definitions" rule). Deferred by choice.
 
 Verified on real silicon: the live fuse **write** round-trip (`fuseWriteRoundTripCkdiv8`, double-gated behind `XGECU_LIVE_FUSE_WRITE=1`) toggled CKDIV8 in LFUSE (`0x62`↔`0xE2`), confirmed read-back + that HFUSE/EFUSE stayed untouched, and restored the original. Note this chip's HFUSE reads `0xF9` (bootloader config); the T48 programs via HVPP so ISP/SPIEN state is irrelevant.
 
-## Niche / on-demand (skip until needed)
+## Niche / on-demand (deferred — minipro-capable but unverifiable without the chips in hand)
 
-- ICSP toggle + per-chip voltage / SPI-clock adjustment.
-- Logic IC test (7400-series gate testing) — minipro-capable (`minipro_logic_ic_test`), just unwired.
-- JEDEC PLD/GAL programming — **erase is wired**; the JEDEC fuse-map read/write (`minipro_read/write_jedec_row`) is not.
-- SRAM test — minipro-capable (`minipro_test_ram_generic`), unwired.
-- Category filter / grouping in `ChipSelectDialog` (by `ChipEntry.type`, like Xgpro's category buttons). Data is already present end-to-end; pure UI work. See `## Chip category coverage`.
-- Mark NAND/eMMC/VGA (`type ∈ {6,7,8}`) as Windows-only so the catalog stops over-promising — see the limitations note under `## Chip category coverage`. (NAND/eMMC/VGA *programming* itself is blocked upstream in minipro.)
+- **Logic IC test** (7400/40xx) — `minipro_logic_ic_test`; logic ICs live in `logicic.xml`, NOT our catalog (built from `infoic.xml`), so wiring this also needs the merge to include them.
+- **SRAM test** — same entry point (`minipro_logic_ic_test` dispatches to `minipro_test_ram_generic` for `MP_SRAM`); SRAM chips (type 4) are already selectable.
+- **JEDEC PLD/GAL programming** — **erase is wired**; the fuse-map read/write (`minipro_read/write_jedec_row` over `gal_config_t` rows + ACW/UES) is not. Sizable.
+- **ICSP toggle + per-chip voltage / SPI-clock override** (`minipro_set_voltages`, `cmdopts->icsp`, `spi_clock`) — model-specific tables; T56 has no `set_voltages`.
+- Per-bit fuse decode — see `## Not yet`.
