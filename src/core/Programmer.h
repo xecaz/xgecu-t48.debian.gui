@@ -119,10 +119,14 @@ public:
     void readFuses();
     void writeFuses(const FuseSet &fuses);
     void requestCancel();
+    // Drop the USB connection so an external tool (the firmware-update child
+    // process) can claim the device. deviceReleased() follows when done.
+    void releaseDevice();
 
 signals:
     void detected(const DeviceInfo &info);
     void detectionFailed(const QString &message);
+    void deviceReleased();
     void chipOpened(const QString &miniproName, quint32 codeSize, quint32 dataSize,
                     bool canErase);
     void chipOpenFailed(const QString &message);

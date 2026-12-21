@@ -39,6 +39,7 @@ private slots:
     void onDetect();
     void onDetected(const DeviceInfo &info);
     void onDetectionFailed(const QString &message);
+    void onFirmwareUpdate();
     void onChipOpened(const QString &name, quint32 codeSize, quint32 dataSize, bool canErase);
     void onChipOpenFailed(const QString &message);
     void onProgress(qint64 done, qint64 total);
@@ -68,6 +69,8 @@ private:
     // the normal Write action and the mass-production loop.
     void startWriteOp(bool force, bool verify, bool serialize);
     void loadBufferFromPath(const QString &path);
+    // Run the headless --firmware-update child and surface its log.
+    void runFirmwareUpdateProcess(const QString &path);
 
     struct AreaPane {
         BufferModel *buffer = nullptr;
@@ -104,6 +107,7 @@ private:
     QAction *m_blankCheckAct = nullptr;
     QAction *m_eraseAct = nullptr;
     QAction *m_writeAct = nullptr;
+    QAction *m_firmwareAct = nullptr;
     QAction *m_undoAct = nullptr;
     QAction *m_redoAct = nullptr;
     QMetaObject::Connection m_undoConn;
@@ -118,6 +122,7 @@ private:
     const ChipEntry *m_currentChip = nullptr;
     bool m_deviceConnected = false;
     bool m_chipOpened = false;
+    DeviceInfo m_deviceInfo;   // last detection result (firmware version, model)
     ChipVoltages m_chipVoltages;  // shown in the Write confirmation dialog
     SerializationConfig m_serial;        // auto serial-number production mode
     quint64 m_pendingSerial = 0;         // serial written this Write (for log/advance)

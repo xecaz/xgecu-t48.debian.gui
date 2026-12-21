@@ -3,6 +3,7 @@
 #include <QSettings>
 #include <QTemporaryDir>
 #include <QTest>
+#include <zlib.h>
 
 #include "core/FileFormat.h"
 #include "core/SerializationConfig.h"
@@ -14,6 +15,25 @@ QByteArray ramp(qsizetype n, int start = 0)
     b.reserve(n);
     for (qsizetype i = 0; i < n; ++i) b.append(char((start + i) & 0xFF));
     return b;
+}
+
+// Synthetic XGecu update*.dat: 16-byte header (version, CRC, reserved, blocks)
+// + 276-byte blocks. The CRC matches minipro's bitwise crc_32 (no final XOR).
+QByteArray makeUpdateFile(quint32 versionMagic, quint32 versionLow,
+                          quint32 blocks, bool corruptCrc)
+{
+    QByteArray file(16 + qsizetype(blocks) * 276, char(0x5A));
+    const auto le32 = [&file](int off, quint32 v) {
+        for (int i = 0; i < 4; ++i) file[off + i] = char((v >> (8 * i)) & 0xFF);
+    };
+    le32(0, versionMagic | versionLow);
+    le32(12, blocks);
+    const quint32 realCrc =
+        quint32(::crc32(0, reinterpret_cast<const Bytef *>(file.constData()) + 16,
+                        uInt(qsizetype(blocks) * 276)))
+        ^ 0xFFFFFFFFu;
+    le32(4, corruptCrc ? realCrc ^ 0x01 : realCrc);
+    return file;
 }
 }  // namespace
 
@@ -207,6 +227,38 @@ private slots:
         QCOMPARE(b.step, quint64(2));
         QCOMPARE(b.current, quint64(108));
         QCOMPARE(b.logPath, QString("/tmp/sn.log"));
+    }
+
+    void firmwareImageParse()
+    {
+        // Valid T48 image, version magic 0xF048 + "4.35".
+        auto img = FileFormatIO::parseFirmwareImage(makeUpdateFile(0xF0480000, 0x0423, 2, false));
+        QVERIFY(img.valid);
+        QCOMPARE(img.modelHint, QString("T48"));
+        QCOMPARE(img.versionString, QString("00.4.35"));
+        QVERIFY(img.errorString.isEmpty());
+
+        // T56 magic is recognised too.
+        img = FileFormatIO::parseFirmwareImage(makeUpdateFile(0x56000000, 0x0001, 1, false));
+        QVERIFY(img.valid);
+        QCOMPARE(img.modelHint, QString("T56"));
+
+        // Corrupted payload → CRC mismatch.
+        img = FileFormatIO::parseFirmwareImage(makeUpdateFile(0xF0480000, 0x0423, 2, true));
+        QVERIFY(!img.valid);
+        QVERIFY(img.errorString.contains("CRC"));
+
+        // Truncated file → block count no longer matches.
+        img = FileFormatIO::parseFirmwareImage(makeUpdateFile(0xF0480000, 0x0423, 2, false).left(300));
+        QVERIFY(!img.valid);
+
+        // TL866II+ container (different magic) must not be misparsed.
+        img = FileFormatIO::parseFirmwareImage(makeUpdateFile(0xF8CC0000, 0x0423, 2, false));
+        QVERIFY(!img.valid);
+
+        // Too small to be any update file.
+        img = FileFormatIO::parseFirmwareImage(QByteArray(8, '\0'));
+        QVERIFY(!img.valid);
     }
 };
 

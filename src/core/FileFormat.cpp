@@ -193,3 +193,65 @@ QByteArray FileFormatIO::secondHalf(const QByteArray &in)
 {
     return in.mid((in.size() + 1) / 2);
 }
+
+namespace {
+quint32 le32At(const quint8 *p)
+{
+    return quint32(p[0]) | (quint32(p[1]) << 8) | (quint32(p[2]) << 16)
+           | (quint32(p[3]) << 24);
+}
+
+// Same bitwise CRC32 minipro validates the image with (no final XOR).
+quint32 updateCrc32(const quint8 *data, qint64 size)
+{
+    quint32 crc = 0xFFFFFFFFu;
+    for (qint64 i = 0; i < size; ++i) {
+        crc ^= data[i];
+        for (int j = 0; j < 8; ++j)
+            crc = (crc >> 1) ^ (0xEDB88320u & (0u - (crc & 1u)));
+    }
+    return crc;
+}
+}  // namespace
+
+FileFormatIO::FirmwareImage FileFormatIO::parseFirmwareImage(const QByteArray &fileBytes)
+{
+    FirmwareImage img;
+    const auto *d = reinterpret_cast<const quint8 *>(fileBytes.constData());
+    const qint64 size = fileBytes.size();
+    if (size < 16 || size > 1048576) {
+        img.errorString = "file size is out of range.";
+        return img;
+    }
+
+    const quint32 version = le32At(d);
+    const quint32 magic = version & 0xFFFF0000u;
+    if (magic == 0xF0480000u)
+        img.modelHint = "T48";
+    else if (magic == 0x56000000u)
+        img.modelHint = "T56";
+    else if (magic == 0xF0760000u)
+        img.modelHint = "T76";
+    else {
+        // TL866II+ uses a different container; don't misparse it.
+        img.errorString = "not an XGecu update file for this programmer family.";
+        return img;
+    }
+
+    const quint32 blocks = le32At(d + 12);
+    if (blocks == 0 || qint64(blocks) * 276 + 16 != size) {
+        img.errorString = "block count does not match the file size.";
+        return img;
+    }
+    if (updateCrc32(d + 16, qint64(blocks) * 276) != le32At(d + 4)) {
+        img.errorString = "CRC mismatch — the file is corrupt.";
+        return img;
+    }
+
+    const quint32 v = version & 0xFFFF;
+    img.valid = true;
+    img.versionString = QString("00.%1.%2")
+                            .arg((v >> 8) & 0xFF)
+                            .arg(v & 0xFF, 2, 10, QChar('0'));
+    return img;
+}

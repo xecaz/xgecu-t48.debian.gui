@@ -137,6 +137,12 @@ void ProgrammerWorker::closeHandle()
     m_currentChip.clear();
 }
 
+void ProgrammerWorker::releaseDevice()
+{
+    closeHandle();
+    emit deviceReleased();
+}
+
 void ProgrammerWorker::detect()
 {
     closeHandle();
