@@ -32,6 +32,7 @@ Programmer::Programmer(QObject *parent)
     connect(m_worker, &ProgrammerWorker::fuseWriteFinished, this, &Programmer::fuseWriteFinished);
     connect(m_worker, &ProgrammerWorker::chipVoltages, this, &Programmer::chipVoltages);
     connect(m_worker, &ProgrammerWorker::error, this, &Programmer::error);
+    connect(m_worker, &ProgrammerWorker::deviceReleased, this, &Programmer::deviceReleased);
 
     m_thread.start();
 }
@@ -113,4 +114,9 @@ void Programmer::writeFuses(const FuseSet &fuses)
 void Programmer::requestCancel()
 {
     m_worker->requestCancel();  // thread-safe atomic store
+}
+
+void Programmer::releaseDevice()
+{
+    QMetaObject::invokeMethod(m_worker, "releaseDevice", Qt::QueuedConnection);
 }

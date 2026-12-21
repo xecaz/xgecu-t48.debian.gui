@@ -67,6 +67,7 @@ These each cost real debugging time the first time around — guard against regr
 - **`get_device_by_name()` needs both `infoic_path` AND `logicic_path`.** It internally opens `logicic.xml` first (database.c:1755). Without it, every chip lookup fails. MainWindow resolves both via `findMiniproFile()` and pushes them to the worker through `setInfoicPath` / `setLogicicPath` queued slots.
 - **`search_chip_name()` matches one alias at a time.** minipro's XML packs aliases into one record's `name` attribute as a comma list (e.g. `"27C256@DIP28,27C256@SOIC28,27LV256@DIP28,27LV256@SOIC28"`). The merge script must store a **single** alias per row in `minipro_name`, not the bundle, because `search_chip_name` (database.c:544) `strcasecmp`s the user-supplied name against each comma-split token.
 - **`setInfoicPath` / `setLogicicPath` must be slots**, not inline header methods, or `QMetaObject::invokeMethod` can't dispatch them and the paths silently never reach the worker.
+- **`*_firmware_update()` leaks a claimed USB handle.** minipro's updater reopens the device internally (`t48.c:871,1012`) and never closes that handle; the CLI hides this because it exits right after. In a long-lived GUI the leaked claim blocks any later `minipro_open()` (`LIBUSB_ERROR_BUSY` — verified empirically). Firmware flashing therefore runs in a short-lived child (`xgecu-gui --firmware-update <file>` via `QProcess`, see `main.cpp`); the parent calls `Programmer::releaseDevice()` first so the child can claim the interface. The updater also prompts "y/n" on stdin — the child answers with `ungetc('y', stdin)`.
 
 ## Chip database
 
@@ -209,6 +210,7 @@ If the user has an original EEPROM in the socket without a backup, the rule is: 
 - ✅ Intel HEX / S-record load+save; Open-at-offset merge; Move range; Split/Combine; auto serial-number production mode + serial preview (see `## Buffer / file features`).
 - ✅ Mass-production mode (looped Write with insert-next prompt + per-chip serial advance).
 - ✅ Chip-selector category filter; NAND/eMMC/VGA shown Windows-only (minipro can't program them).
+- ✅ Programmer firmware update (Device → "Firmware update…"): pre-validates `update*.dat` (model magic + CRC), warns strongly, flashes in a child process and auto-re-detects. **Verified on live hardware**: the T48 was reflashed from 00.1.38 to 00.1.41 through the GUI and re-detected with the new version.
 - ✅ `.deb` packaging (debian/ tree + .desktop + SVG icon + udev rules); `dpkg-buildpackage` fixed to `cmake+ninja`.
 - ✅ Live-hardware test harness gated by `XGECU_LIVE_TESTS=1`.
 - ✅ ATmega328P verified on real silicon: detect, code/data round-trip, **and fuse read** all green in the live harness.

@@ -24,6 +24,8 @@
 #include <QMessageBox>
 #include <QMimeData>
 #include <QProgressDialog>
+#include <QPlainTextEdit>
+#include <QProcess>
 #include <QPushButton>
 #include <QRadioButton>
 #include <QSizePolicy>
@@ -652,6 +654,8 @@ void MainWindow::buildUi()
     auto *selectAct = deviceMenu->addAction("&Select chip…");
     selectAct->setShortcut(QKeySequence("Ctrl+L"));
     auto *detectAct = deviceMenu->addAction("&Detect programmer");
+    m_firmwareAct = deviceMenu->addAction("Firmware &update…");
+    m_firmwareAct->setEnabled(false);
     deviceMenu->addSeparator();
     // Inspect (non-destructive)
     m_detectIdAct = deviceMenu->addAction("Detect chip &ID…");
@@ -714,6 +718,7 @@ void MainWindow::buildUi()
 
     connect(selectAct, &QAction::triggered, this, &MainWindow::onSelectChip);
     connect(detectAct, &QAction::triggered, this, &MainWindow::onDetect);
+    connect(m_firmwareAct, &QAction::triggered, this, &MainWindow::onFirmwareUpdate);
     connect(m_readAct, &QAction::triggered, this, &MainWindow::onReadClicked);
     connect(m_verifyAct, &QAction::triggered, this, &MainWindow::onVerifyClicked);
     connect(m_detectIdAct, &QAction::triggered, this, &MainWindow::onDetectIdClicked);
@@ -899,6 +904,7 @@ void MainWindow::updateActions()
 {
     const bool ready = m_deviceConnected && m_chipOpened;
     const quint32 sz = currentChipSize();
+    m_firmwareAct->setEnabled(m_deviceConnected);
     m_readAct->setEnabled(ready && sz > 0);
     m_verifyAct->setEnabled(ready && sz > 0 && m_buffer && m_buffer->size() > 0);
     m_detectIdAct->setEnabled(ready);
@@ -1200,6 +1206,7 @@ void MainWindow::onDetect()
 void MainWindow::onDetected(const DeviceInfo &info)
 {
     m_deviceConnected = true;
+    m_deviceInfo = info;
     m_deviceLabel->setText(QString("Programmer: %1  (fw %2)")
                                .arg(info.model, info.firmwareStr));
     // Socket size + chip-insertion orientation differ per programmer.
@@ -1221,6 +1228,115 @@ void MainWindow::onDetectionFailed(const QString &message)
     m_deviceLabel->setText("Programmer: not detected");
     statusBar()->showMessage(message, 15000);
     updateActions();
+}
+
+void MainWindow::onFirmwareUpdate()
+{
+    const QString path = QFileDialog::getOpenFileName(this, "Firmware update",
+        QString(), "XGecu firmware files (*.dat *.bin);;All files (*)");
+    if (path.isEmpty()) return;
+
+    QString fileNote = "The file cannot be pre-read; the programmer will validate it.";
+    QFile f(path);
+    if (f.open(QIODevice::ReadOnly)) {
+        const FileFormatIO::FirmwareImage img =
+            FileFormatIO::parseFirmwareImage(f.readAll());
+        fileNote = img.valid
+            ? QString("File contains %1 firmware version %2.")
+                  .arg(img.modelHint, img.versionString)
+            : QString("Pre-validation: %1 The programmer will check it again.")
+                  .arg(img.errorString);
+    }
+
+    QMessageBox box(QMessageBox::Warning, "Firmware update",
+        "<b>This updates the programmer's own firmware.</b><br><br>"
+        "The device switches to its bootloader, its flash is erased and "
+        "rewritten. Do not unplug the programmer or cut power during the "
+        "update — a failed flash can leave it unusable.<br><br>"
+        "Continue only with an image meant for this programmer model.",
+        QMessageBox::Cancel | QMessageBox::Yes, this);
+    box.setDefaultButton(QMessageBox::Cancel);
+    box.setInformativeText(
+        QString("Programmer: %1 (firmware %2)<br>File: %3<br>%4")
+            .arg(m_deviceInfo.model, m_deviceInfo.firmwareStr,
+                 QFileInfo(path).fileName(), fileNote));
+    if (box.exec() != QMessageBox::Yes) return;
+
+    // The updater runs in a child process (see main.cpp): minipro leaves a
+    // claimed USB handle behind after flashing, which would block detection.
+    m_deviceConnected = false;
+    m_chipOpened = false;
+    updateActions();
+    statusBar()->showMessage("Firmware update running — do not unplug the programmer.");
+    connect(m_programmer, &Programmer::deviceReleased, this,
+            [this, path] { runFirmwareUpdateProcess(path); },
+            Qt::SingleShotConnection);
+    m_programmer->releaseDevice();
+}
+
+void MainWindow::runFirmwareUpdateProcess(const QString &path)
+{
+    auto *dlg = new QDialog(this);
+    dlg->setWindowTitle("Firmware update");
+    dlg->setModal(true);
+    auto *layout = new QVBoxLayout(dlg);
+    auto *status = new QLabel(
+        "Updating firmware — do not unplug or power off the programmer.", dlg);
+    auto *log = new QPlainTextEdit(dlg);
+    log->setReadOnly(true);
+    log->setMaximumBlockCount(2000);
+    QFont mono = log->font();
+    mono.setFamily("monospace");
+    log->setFont(mono);
+    layout->addWidget(status);
+    layout->addWidget(log);
+    dlg->resize(640, 420);
+    // Show, don't exec(): closing the log window must never abort the flash.
+    dlg->show();
+
+    auto *proc = new QProcess(this);
+    proc->setProgram(QCoreApplication::applicationFilePath());
+    proc->setArguments({"--firmware-update", path});
+    const auto appendLog = [proc, log] {
+        const QString s = QString::fromLocal8Bit(
+                              proc->readAllStandardOutput() + proc->readAllStandardError())
+                              .trimmed();
+        if (!s.isEmpty()) log->appendPlainText(s);
+    };
+    connect(proc, &QProcess::readyReadStandardOutput, this, appendLog);
+    connect(proc, &QProcess::readyReadStandardError, this, appendLog);
+    connect(proc, &QProcess::errorOccurred, this,
+            [this, dlg, proc](QProcess::ProcessError) {
+                if (proc->error() != QProcess::FailedToStart) return;
+                QMessageBox::warning(this, "Firmware update",
+                    QString("Could not run the updater: %1").arg(proc->errorString()));
+                dlg->close();
+                proc->deleteLater();
+                dlg->deleteLater();
+            });
+    connect(proc, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
+            this,
+            [this, dlg, proc, appendLog](int, QProcess::ExitStatus exitStatus) {
+                appendLog();
+                const bool ok = (exitStatus == QProcess::NormalExit
+                                 && proc->exitCode() == 0);
+                dlg->close();
+                if (ok) {
+                    QMessageBox::information(this, "Firmware update",
+                        "Firmware updated successfully.<br>The programmer restarted "
+                        "and is now running the new firmware.");
+                } else {
+                    QMessageBox::warning(this, "Firmware update",
+                        "Firmware update failed — see the log for details.<br><br>"
+                        "If the programmer no longer starts, run the update again "
+                        "with the same file shortly after plugging it in (the "
+                        "device sits in its bootloader for a few seconds).");
+                }
+                m_programmer->detect();  // refresh the firmware version shown
+                proc->deleteLater();
+                dlg->deleteLater();
+            });
+    proc->start();
 }
 
 void MainWindow::onChipOpened(const QString &name, quint32 codeSize,

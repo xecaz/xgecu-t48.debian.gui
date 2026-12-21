@@ -48,12 +48,37 @@ if(NPROC EQUAL 0)
     set(NPROC 1)
 endif()
 
+# minipro's Makefile falls back to literal "$Format:...$" placeholders when
+# no .git is visible (release tarballs), and its quoting then breaks the
+# version rules. Resolve the values here and always pass them explicitly.
+find_package(Git QUIET)
+set(MINIPRO_GIT_BRANCH "")
+set(MINIPRO_GIT_HASH "")
+set(MINIPRO_GIT_DATE "")
+if(GIT_FOUND)
+    execute_process(COMMAND "${GIT_EXECUTABLE}" -C "${MINIPRO_DIR}"
+        rev-parse --abbrev-ref HEAD
+        OUTPUT_VARIABLE MINIPRO_GIT_BRANCH
+        OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+    execute_process(COMMAND "${GIT_EXECUTABLE}" -C "${MINIPRO_DIR}"
+        rev-parse HEAD
+        OUTPUT_VARIABLE MINIPRO_GIT_HASH
+        OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+    execute_process(COMMAND "${GIT_EXECUTABLE}" -C "${MINIPRO_DIR}"
+        show -s --format=%ci
+        OUTPUT_VARIABLE MINIPRO_GIT_DATE
+        OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+endif()
+
 add_custom_command(
     OUTPUT "${MINIPRO_LIB}"
     COMMAND ${CMAKE_COMMAND} -E echo "Building libminipro.a via minipro's Makefile"
     COMMAND ${GNU_MAKE} -j${NPROC} -C "${MINIPRO_DIR}" library
         CC=${CMAKE_C_COMPILER}
         "CFLAGS=-O2 -fPIC -Wall -Wextra -Wno-sign-compare -Wno-unused-parameter"
+        "GIT_BRANCH=${MINIPRO_GIT_BRANCH}"
+        "GIT_HASH=${MINIPRO_GIT_HASH}"
+        "GIT_DATE=${MINIPRO_GIT_DATE}"
     WORKING_DIRECTORY "${MINIPRO_DIR}"
     DEPENDS ${MINIPRO_SOURCES}
     VERBATIM

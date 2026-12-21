@@ -45,4 +45,16 @@ QByteArray interleave(const QByteArray &even, const QByteArray &odd);  // e0,o0,
 QByteArray firstHalf(const QByteArray &in);
 QByteArray secondHalf(const QByteArray &in);
 
+// XGecu update*.dat firmware container (T48/T56/T76 style): a 16-byte header
+// (version, CRC, reserved, block count) followed by 276-byte blocks. Used for
+// pre-flight display only — the programmer re-validates before flashing.
+struct FirmwareImage {
+    bool valid = false;
+    QString modelHint;      // "T48" / "T56" / "T76" from the version magic
+    QString versionString;  // e.g. "00.4.35", only when valid
+    QString errorString;    // why pre-validation failed (other formats included)
+};
+
+FirmwareImage parseFirmwareImage(const QByteArray &fileBytes);
+
 }  // namespace FileFormatIO
