@@ -31,6 +31,7 @@ Current release: **v0.6.0**. Verified on a real T48 against a Microchip-fab AT27
 
 **Production & UI**
 - ✅ **Mass-production mode** — program a run of chips, re-prompting between burns, with a target count, optional per-chip serial advance, and an auto-verify toggle (a failed verify stops the run)
+- ✅ **Firmware update for the programmer itself** — Device → "Firmware update…" flashes `update*.dat` images (extracted from the Xgpro installer) with pre-validation (model magic + CRC), a strong confirmation dialog and a live log
 - ✅ **Preferences**: Light / Dark / Hacker / Amber themes + independent UI & hex-editor font sizes (persisted)
 - ✅ `.deb` packaging (udev rules, `.desktop`, icon)
 
@@ -70,6 +71,56 @@ sudo cp third_party/minipro/udev/61-minipro-uaccess.rules /etc/udev/rules.d/
 sudo udevadm control --reload && sudo udevadm trigger
 # Then unplug and replug the programmer.
 ```
+
+## Build (Fedora 45)
+
+Same sources, different package names. No Python venv needed:
+`data/chips_merged.json` is already committed (regenerating would need
+`../T48_List.txt`, which isn't in the repo).
+
+```bash
+sudo dnf install cmake ninja-build gcc-c++ pkgconf make \
+    qt6-qtbase-devel libusb1-devel zlib-ng-compat-devel
+
+git clone --recurse-submodules https://github.com/xecaz/xgecu-t48.debian.gui.git xgecu-gui
+cd xgecu-gui
+
+cmake -S . -B build -G Ninja
+cmake --build build
+ctest --test-dir build --output-on-failure
+./build/xgecu-gui
+```
+
+USB access uses minipro's `uaccess` rule (ACL via logind) — the `plugdev`
+group isn't needed on Fedora.
+
+### Native RPM
+
+`packaging/xgecu-gui.spec` is the RPM counterpart of the `debian/` tree. It
+builds from a release tarball, installs the udev rules under
+`/usr/lib/udev/rules.d/`, and declares the dependencies (BuildRequires:
+Qt6/libusb/zlib; Requires: `udev`, `hicolor-icon-theme`, plus auto-generated
+shared-library deps).
+
+```bash
+make -C third_party/minipro clean   # drop local minipro build artifacts
+tar --exclude=build --exclude=.git --exclude=.venv \
+    --transform 's,^\.,xgecu-gui-0.6.0,' \
+    -czf ~/rpmbuild/SOURCES/xgecu-gui-0.6.0.tar.gz -C . .
+rpmbuild -bb packaging/xgecu-gui.spec
+
+sudo dnf install ~/rpmbuild/RPMS/x86_64/xgecu-gui-0.6.0-1.fc45.x86_64.rpm
+```
+
+The packages are GPG-signed (rebuilds are signed with `rpmsign --addsign`
+using the key configured as `%_gpg_name` in `~/.rpmmacros`). The public key
+is shipped in the repo; import it once so `rpm`/`dnf` verify the signature:
+
+```bash
+sudo rpm --import packaging/xgecu-gui-gpg-pubkey.asc
+```
+
+`%check` runs `ctest` during the build.
 
 ## Layout
 
