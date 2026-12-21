@@ -210,7 +210,7 @@ If the user has an original EEPROM in the socket without a backup, the rule is: 
 - ✅ Intel HEX / S-record load+save; Open-at-offset merge; Move range; Split/Combine; auto serial-number production mode + serial preview (see `## Buffer / file features`).
 - ✅ Mass-production mode (looped Write with insert-next prompt + per-chip serial advance).
 - ✅ Chip-selector category filter; NAND/eMMC/VGA shown Windows-only (minipro can't program them).
-- ✅ Programmer firmware update (Device → "Firmware update…"): pre-validates `update*.dat` (model magic + CRC), warns strongly, flashes in a child process and auto-re-detects. Live-verified only up to file validation on the T48 (firmware 00.1.38) — an actual reflash still needs the user's firmware file + consent.
+- ✅ Programmer firmware update (Device → "Firmware update…"): pre-validates `update*.dat` (model magic + CRC), warns strongly, flashes in a child process and auto-re-detects. **Verified on live hardware**: the T48 was reflashed from 00.1.38 to 00.1.41 through the GUI and re-detected with the new version.
 - ✅ `.deb` packaging (debian/ tree + .desktop + SVG icon + udev rules); `dpkg-buildpackage` fixed to `cmake+ninja`.
 - ✅ Live-hardware test harness gated by `XGECU_LIVE_TESTS=1`.
 - ✅ ATmega328P verified on real silicon: detect, code/data round-trip, **and fuse read** all green in the live harness.
