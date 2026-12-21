@@ -14,7 +14,7 @@
 
 Name:           xgecu-gui
 Version:        0.6.0
-Release:        1%{?dist}
+Release:        2%{?dist}
 Summary:        Qt6 GUI for XGecu T48/T56/TL866II+ universal programmers
 
 License:        GPL-3.0-or-later
@@ -76,6 +76,10 @@ ctest --test-dir redhat-linux-build --output-on-failure
 %{_udevrulesdir}/61-minipro-uaccess.rules
 
 %changelog
+* Mon Dec 21 2026 Xecaz <xecaz@xecaz.com> - 0.6.0-2
+- Add programmer firmware update (Device -> "Firmware update..."), flashed
+  via a child process (minipro leaks a claimed USB handle after flashing)
+- Fix minipro version generation so release tarballs build cleanly
 * Mon Dec 21 2026 Xecaz <xecaz@xecaz.com> - 0.6.0-1
 - Initial Fedora package, built from the v0.6.0 sources
 - Ships minipro udev rules (60-minipro.rules, 61-minipro-uaccess.rules)

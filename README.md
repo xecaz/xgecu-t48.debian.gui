@@ -109,7 +109,7 @@ tar --exclude=build --exclude=.git --exclude=.venv \
     -czf ~/rpmbuild/SOURCES/xgecu-gui-0.6.0.tar.gz -C . .
 rpmbuild -bb packaging/xgecu-gui.spec
 
-sudo dnf install ~/rpmbuild/RPMS/x86_64/xgecu-gui-0.6.0-1.fc45.x86_64.rpm
+sudo dnf install ~/rpmbuild/RPMS/x86_64/xgecu-gui-0.6.0-2.fc45.x86_64.rpm
 ```
 
 The packages are GPG-signed (rebuilds are signed with `rpmsign --addsign`
